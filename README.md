@@ -50,7 +50,7 @@ The API listens on 3000, the frontends (nginx-unprivileged) on 8080. All images 
 
 `deploy/openshift/base/` contains the manifests for the UU OpenShift: API with migrations as an initContainer, admin, participant, media volume and Routes. Admin and participant run on separate hosts, both with `/api` routed to the API. The database is PostgreSQL 18 in the project itself, run by the [CloudNativePG operator](https://docs.cp.its.uu.nl/content/guides/cloudnativepg-operator/) of the UU OpenShift (`postgres.yaml`); the API gets its `DATABASE_URL` from the secret `mtool-db-app` that the operator creates. prd has a standby. There are no backups yet. On every push to `main`, CI pushes the images to GHCR (`ghcr.io/utrechtuniversity/mtool-<app>:main` and `:<sha>`).
 
-There is one overlay per project in `deploy/openshift/overlays/`, and each one sets the namespace and the route hosts. `acc` (`geo-acc-mtool`) runs `:main` and `prd` (`geo-prd-mtool`) runs `:prd`. Both check their tag periodically through ImageStreams (about every 15 minutes) and roll out automatically, so a merge to `main` deploys to acc.
+There is one overlay per project in `deploy/openshift/overlays/`, and each one sets the namespace and the route hosts, under the cluster's wildcard domain `*.apps.cl01.cp.its.uu.nl`: acc on `mtool-admin-acc` and `mtool-acc`, prd on `mtool-admin` and `mtool`. `acc` (`geo-acc-mtool`) runs `:main` and `prd` (`geo-prd-mtool`) runs `:prd`. Both check their tag periodically through ImageStreams (about every 15 minutes) and roll out automatically, so a merge to `main` deploys to acc.
 
 To promote to prd, publish a GitHub release (Releases → Draft a new release) with a new tag on a commit of `main` whose CI passed. The release workflow tags that commit's images with the release tag and `:prd`, without rebuilding them, and geo-prd-mtool rolls out. Pre-releases are not promoted. To roll back, re-run the Release workflow of an earlier release. Migrations only go forward: roll back only to a release with the same migrations, otherwise fix forward with a new release.
 
@@ -60,10 +60,10 @@ oc project geo-<env>-mtool   # env: acc or prd
 oc create secret docker-registry ghcr --docker-server=ghcr.io \
   --docker-username=<github-user> --docker-password=<PAT with read:packages>
 oc create secret generic mtool-api \
-  --from-literal=APP_BASE_URL=https://<admin-host> --from-literal=PARTICIPANT_BASE_URL=https://<participant-host> \
+  --from-literal=APP_BASE_URL=https://<admin-host> --from-literal=PARTICIPANT_BASE_URL=https://<participant-host>   # the hosts of the overlay \
   --from-literal=SMTP_URL=<smtp-url> --from-literal=MAIL_FROM='M-Tool <noreply@<domain>>'
 
-# set the hosts in overlays/<env>/kustomization.yaml, then once and after every change of the manifests:
+# once and after every change of the manifests:
 oc apply -k deploy/openshift/overlays/<env>
 # prd's pods only start once the first release has created :prd
 ```
