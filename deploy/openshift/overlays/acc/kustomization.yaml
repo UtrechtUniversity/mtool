@@ -3,10 +3,25 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: geo-acc-mtool
+# Required by the cluster's check-labels policy on workloads and their pods.
+labels:
+  - pairs:
+      environment: acc
+    includeTemplates: true
 resources:
   - ../../base
   - imagestreams.yaml
 patches:
+  # The pods and jobs of the database are created by the operator, not from a template.
+  - target:
+      kind: Cluster
+      name: mtool-db
+    patch: |-
+      - op: add
+        path: /spec/inheritedMetadata
+        value:
+          labels:
+            environment: acc
   # With a single instance the operator's PodDisruptionBudget allows no disruption, which blocks node drains.
   - target:
       kind: Cluster
