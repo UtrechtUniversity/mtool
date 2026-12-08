@@ -1,5 +1,5 @@
 # UU OpenShift project geo-acc-mtool: oc apply -k deploy/openshift/overlays/acc
-# Replace <acc-admin-host> and <acc-participant-host> with the hosts from UU IT.
+# Hosts under the cluster's wildcard domain *.apps.cl01.cp.its.uu.nl (DNS and TLS certificate included).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: geo-acc-mtool
@@ -42,11 +42,11 @@ patches:
     patch: |-
       - op: replace
         path: /spec/host
-        value: <acc-admin-host>
+        value: mtool-admin-acc.apps.cl01.cp.its.uu.nl
   - target:
       kind: Route
       name: mtool-participant(-api)?
     patch: |-
       - op: replace
         path: /spec/host
-        value: <acc-participant-host>
+        value: mtool-acc.apps.cl01.cp.its.uu.nl
