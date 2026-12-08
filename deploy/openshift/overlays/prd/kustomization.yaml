@@ -1,0 +1,68 @@
+# UU OpenShift project geo-prd-mtool: oc apply -k deploy/openshift/overlays/prd
+# Replace <prd-admin-host> and <prd-participant-host> with the hosts from UU IT.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: geo-prd-mtool
+resources:
+  - ../../base
+  - imagestreams.yaml
+images:
+  # Promoted by publishing a GitHub release (see README).
+  - name: ghcr.io/utrechtuniversity/mtool-api
+    newTag: prd
+  - name: ghcr.io/utrechtuniversity/mtool-admin
+    newTag: prd
+  - name: ghcr.io/utrechtuniversity/mtool-participant
+    newTag: prd
+patches:
+  # A standby, so prd keeps its database when a node fails.
+  - target:
+      kind: Cluster
+      name: mtool-db
+    patch: |-
+      - op: replace
+        path: /spec/instances
+        value: 2
+  # A new :prd in the image streams rolls the Deployments out.
+  - target:
+      kind: Deployment
+      name: mtool-api
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          image.openshift.io/triggers: >-
+            [{"from":{"kind":"ImageStreamTag","name":"mtool-api:prd"},"fieldPath":"spec.template.spec.containers[?(@.name==\"api\")].image"},
+            {"from":{"kind":"ImageStreamTag","name":"mtool-api:prd"},"fieldPath":"spec.template.spec.initContainers[?(@.name==\"migrate\")].image"}]
+  - target:
+      kind: Deployment
+      name: mtool-admin
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          image.openshift.io/triggers: >-
+            [{"from":{"kind":"ImageStreamTag","name":"mtool-admin:prd"},"fieldPath":"spec.template.spec.containers[?(@.name==\"admin\")].image"}]
+  - target:
+      kind: Deployment
+      name: mtool-participant
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          image.openshift.io/triggers: >-
+            [{"from":{"kind":"ImageStreamTag","name":"mtool-participant:prd"},"fieldPath":"spec.template.spec.containers[?(@.name==\"participant\")].image"}]
+  - target:
+      kind: Route
+      name: mtool-admin(-api)?
+    patch: |-
+      - op: replace
+        path: /spec/host
+        value: <prd-admin-host>
+  - target:
+      kind: Route
+      name: mtool-participant(-api)?
+    patch: |-
+      - op: replace
+        path: /spec/host
+        value: <prd-participant-host>

@@ -34,7 +34,7 @@ Without `SMTP_URL`, emails (verification, password reset) are only logged by the
 | `pnpm test` | Unit tests (Vitest); API database tests only run when `DATABASE_URL` is set |
 | `pnpm build && pnpm e2e` | E2E tests against the production builds (desktop browsers, tablets and the screenshot comparison); needs a migrated database |
 | `pnpm e2e --project=visual --update-snapshots` | Update the macOS screenshot baselines after an intended change in appearance; the Linux baselines come from the `playwright-report` artifact of a failed CI run |
-| `pnpm db:generate` | Generate an SQL migration after changing `apps/api/src/db/schema.ts` |
+| `pnpm db:generate` | Generate an SQL migration after changing `apps/api/src/db/schema.ts`; CI fails when one is missing |
 
 Images (the build context is the repo root):
 
@@ -48,11 +48,11 @@ The API listens on 3000, the frontends (nginx-unprivileged) on 8080. All images 
 
 ### OpenShift
 
-`deploy/openshift/base/` contains the manifests for the UU OpenShift: API with migrations as an initContainer, admin, participant, media volume and Routes. Admin and participant run on separate hosts, both with `/api` routed to the API. The database is provided by UU IT. On every push to `main`, CI pushes the images to GHCR (`ghcr.io/utrechtuniversity/mtool-<app>:main` and `:<sha>`).
+`deploy/openshift/base/` contains the manifests for the UU OpenShift: API with migrations as an initContainer, admin, participant, media volume and Routes. Admin and participant run on separate hosts, both with `/api` routed to the API. The database is PostgreSQL 18 in the project itself, run by the [CloudNativePG operator](https://docs.cp.its.uu.nl/content/guides/cloudnativepg-operator/) of the UU OpenShift (`postgres.yaml`); the API gets its `DATABASE_URL` from the secret `mtool-db-app` that the operator creates. prd has a standby. There are no backups yet. On every push to `main`, CI pushes the images to GHCR (`ghcr.io/utrechtuniversity/mtool-<app>:main` and `:<sha>`).
 
-There is one overlay per project in `deploy/openshift/overlays/`, and each one sets the namespace and the route hosts. `acc` (`geo-acc-mtool`) runs `:main`. `prd` (`geo-prd-mtool`) runs `:prd`.
+There is one overlay per project in `deploy/openshift/overlays/`, and each one sets the namespace and the route hosts. `acc` (`geo-acc-mtool`) runs `:main` and `prd` (`geo-prd-mtool`) runs `:prd`. Both check their tag periodically through ImageStreams (about every 15 minutes) and roll out automatically, so a merge to `main` deploys to acc.
 
-To promote to prd, publish a GitHub release (Releases → Draft a new release) with a new tag on a commit of `main` whose CI passed. The release workflow tags that commit's images with the release tag and `:prd`, without rebuilding them. geo-prd-mtool checks `:prd` periodically through its ImageStreams (about every 15 minutes) and rolls out automatically. Pre-releases are not promoted. To roll back, re-run the Release workflow of an earlier release.
+To promote to prd, publish a GitHub release (Releases → Draft a new release) with a new tag on a commit of `main` whose CI passed. The release workflow tags that commit's images with the release tag and `:prd`, without rebuilding them, and geo-prd-mtool rolls out. Pre-releases are not promoted. To roll back, re-run the Release workflow of an earlier release. Migrations only go forward: roll back only to a release with the same migrations, otherwise fix forward with a new release.
 
 ```bash
 oc login ...   # "Copy login command" in the console
@@ -60,12 +60,10 @@ oc project geo-<env>-mtool   # env: acc or prd
 oc create secret docker-registry ghcr --docker-server=ghcr.io \
   --docker-username=<github-user> --docker-password=<PAT with read:packages>
 oc create secret generic mtool-api \
-  --from-literal=DATABASE_URL=postgres://<user>:<password>@<db-host>:5432/<database> \
   --from-literal=APP_BASE_URL=https://<admin-host> --from-literal=PARTICIPANT_BASE_URL=https://<participant-host> \
   --from-literal=SMTP_URL=<smtp-url> --from-literal=MAIL_FROM='M-Tool <noreply@<domain>>'
 
-# set the hosts in overlays/<env>/kustomization.yaml, then on every deploy (acc) or manifest change (prd):
+# set the hosts in overlays/<env>/kustomization.yaml, then once and after every change of the manifests:
 oc apply -k deploy/openshift/overlays/<env>
-# acc only; prd rolls out by itself, and its pods only start once the first release has created :prd
-oc rollout restart deployment mtool-api mtool-admin mtool-participant
+# prd's pods only start once the first release has created :prd
 ```

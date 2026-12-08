@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mtool-admin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mtool-admin
+  template:
+    metadata:
+      labels:
+        app: mtool-admin
+    spec:
+      containers:
+        - name: admin
+          image: mtool-admin
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mtool-admin
+spec:
+  selector:
+    app: mtool-admin
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
