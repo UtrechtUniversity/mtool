@@ -13,7 +13,7 @@
     "@mtool/mapping": "workspace:^",
     "@mtool/schemas": "workspace:*",
     "@mtool/ui": "workspace:*",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "isbot": "^5",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
