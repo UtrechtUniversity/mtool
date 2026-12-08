@@ -31,6 +31,16 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          # A failed matrix build can leave only some images of a commit. Check all three before moving any tag,
+          # so prd is never upgraded partially (e.g. the API and its migrations without the frontends).
+          missing=0
+          for app in api admin participant; do
+            if ! docker buildx imagetools inspect "$registry/mtool-$app:$GITHUB_SHA" >/dev/null 2>&1; then
+              echo "::error::$registry/mtool-$app:$GITHUB_SHA does not exist."
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
           for app in api admin participant; do
             docker buildx imagetools create \
               -t "$registry/mtool-$app:$TAG" -t "$registry/mtool-$app:prd" \
