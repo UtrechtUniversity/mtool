@@ -48,9 +48,10 @@ spec:
             # Served over HTTPS behind the ingress.
             - name: COOKIE_SECURE
               value: "true"
+          # Ready only with the database; alive (no restart) also without it.
           readinessProbe:
             httpGet:
-              path: /api/health
+              path: /api/ready
               port: http
           livenessProbe:
             httpGet:
