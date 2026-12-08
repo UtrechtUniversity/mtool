@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mtool-api
+spec:
+  replicas: 1
+  # The media volume is ReadWriteOnce: a second pod during a rolling update can't mount it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mtool-api
+  template:
+    metadata:
+      labels:
+        app: mtool-api
+    spec:
+      initContainers:
+        - name: migrate
+          image: mtool-api
+          command: ["node", "src/db/migrate.ts"]
+          envFrom:
+            - secretRef:
+                name: mtool-api
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: mtool-db-app
+                  key: uri
+      containers:
+        - name: api
+          image: mtool-api
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: mtool-api
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: mtool-db-app
+                  key: uri
+            - name: MEDIA_DIR
+              value: /data/media
+            # Served over HTTPS behind the ingress.
+            - name: COOKIE_SECURE
+              value: "true"
+          # Ready only with the database; alive (no restart) also without it.
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: media
+              mountPath: /data/media
+      volumes:
+        - name: media
+          persistentVolumeClaim:
+            claimName: mtool-media
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mtool-api
+spec:
+  selector:
+    app: mtool-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

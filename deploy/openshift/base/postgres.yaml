@@ -1,0 +1,30 @@
+# PostgreSQL in the project itself, run by the CloudNativePG operator of the UU OpenShift
+# (https://docs.cp.its.uu.nl/content/guides/cloudnativepg-operator/). The operator creates the database mtool,
+# its owner and the secret mtool-db-app, whose uri the API uses as DATABASE_URL.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: mtool-db
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18-standard-trixie
+  bootstrap:
+    initdb:
+      database: mtool
+      owner: mtool
+  # The UU platform requires this UID/GID, storage class and the database nodes.
+  postgresUID: 26
+  postgresGID: 26
+  storage:
+    size: 5Gi
+    storageClass: thin-csi
+  walStorage:
+    size: 5Gi
+    storageClass: thin-csi
+  affinity:
+    nodeSelector:
+      node-role.kubernetes.io/db: ""
+    tolerations:
+      - key: node-role.kubernetes.io/db
+        operator: Exists
+        effect: NoSchedule

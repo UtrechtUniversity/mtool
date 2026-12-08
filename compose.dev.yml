@@ -1,7 +1,7 @@
 # Local PostgreSQL for the rebuild: docker compose -f compose.dev.yml up -d
 services:
   postgres:
-    image: postgres:17
+    image: postgres:18
     environment:
       POSTGRES_USER: mtool
       POSTGRES_PASSWORD: mtool
@@ -9,7 +9,8 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # From version 18 the image keeps its data in a subfolder per version.
+      - pgdata:/var/lib/postgresql
 
 volumes:
   pgdata:

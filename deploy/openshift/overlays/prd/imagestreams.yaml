@@ -1,0 +1,46 @@
+# geo-prd-mtool follows the :prd tag that .github/workflows/release.yml sets when a release is published.
+# The private images are imported with the ghcr pull secret of the project.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: mtool-api
+spec:
+  tags:
+    - name: prd
+      from:
+        kind: DockerImage
+        name: ghcr.io/utrechtuniversity/mtool-api:prd
+      importPolicy:
+        scheduled: true
+      referencePolicy:
+        type: Source
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: mtool-admin
+spec:
+  tags:
+    - name: prd
+      from:
+        kind: DockerImage
+        name: ghcr.io/utrechtuniversity/mtool-admin:prd
+      importPolicy:
+        scheduled: true
+      referencePolicy:
+        type: Source
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: mtool-participant
+spec:
+  tags:
+    - name: prd
+      from:
+        kind: DockerImage
+        name: ghcr.io/utrechtuniversity/mtool-participant:prd
+      importPolicy:
+        scheduled: true
+      referencePolicy:
+        type: Source

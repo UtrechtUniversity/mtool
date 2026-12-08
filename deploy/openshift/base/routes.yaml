@@ -1,0 +1,66 @@
+# Same layout as the Civo ingress: admin and API share a host (the session cookie is SameSite=Strict on /api),
+# the participant app has its own host with /api as well. A Route has one path, so each host has two.
+# The overlays set the hosts.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mtool-admin
+spec:
+  host: <admin-host>
+  path: /
+  to:
+    kind: Service
+    name: mtool-admin
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mtool-admin-api
+spec:
+  host: <admin-host>
+  path: /api
+  to:
+    kind: Service
+    name: mtool-api
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mtool-participant
+spec:
+  host: <participant-host>
+  path: /
+  to:
+    kind: Service
+    name: mtool-participant
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mtool-participant-api
+spec:
+  host: <participant-host>
+  path: /api
+  to:
+    kind: Service
+    name: mtool-api
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

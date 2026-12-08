@@ -6,3 +6,9 @@ export const healthResponse = z.object({
 });
 
 export type HealthResponse = z.infer<typeof healthResponse>;
+
+export const readyResponse = z.object({
+  database: z.enum(["ok", "unavailable"]),
+});
+
+export type ReadyResponse = z.infer<typeof readyResponse>;

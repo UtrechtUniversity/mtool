@@ -1,0 +1,46 @@
+# geo-acc-mtool follows the :main tag that CI pushes on every merge to main.
+# The private images are imported with the ghcr pull secret of the project.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: mtool-api
+spec:
+  tags:
+    - name: main
+      from:
+        kind: DockerImage
+        name: ghcr.io/utrechtuniversity/mtool-api:main
+      importPolicy:
+        scheduled: true
+      referencePolicy:
+        type: Source
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: mtool-admin
+spec:
+  tags:
+    - name: main
+      from:
+        kind: DockerImage
+        name: ghcr.io/utrechtuniversity/mtool-admin:main
+      importPolicy:
+        scheduled: true
+      referencePolicy:
+        type: Source
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: mtool-participant
+spec:
+  tags:
+    - name: main
+      from:
+        kind: DockerImage
+        name: ghcr.io/utrechtuniversity/mtool-participant:main
+      importPolicy:
+        scheduled: true
+      referencePolicy:
+        type: Source

@@ -1,0 +1,47 @@
+# Shared by the UU OpenShift projects; apply an overlay: oc apply -k deploy/openshift/overlays/<acc|prd>
+# Images from the CI of github.com/UtrechtUniversity/mtool. The database is the CloudNativePG cluster of postgres.yaml.
+# Expects a secret mtool-api with APP_BASE_URL, PARTICIPANT_BASE_URL and optionally SMTP_URL and MAIL_FROM
+# (see apps/api/.env.example).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - api.yaml
+  - postgres.yaml
+  - admin.yaml
+  - participant.yaml
+  - media-pvc.yaml
+  - routes.yaml
+images:
+  - name: mtool-api
+    newName: ghcr.io/utrechtuniversity/mtool-api
+    newTag: main
+  - name: mtool-admin
+    newName: ghcr.io/utrechtuniversity/mtool-admin
+    newTag: main
+  - name: mtool-participant
+    newName: ghcr.io/utrechtuniversity/mtool-participant
+    newTag: main
+patches:
+  # Private GHCR images; the secret ghcr is created by hand (see README).
+  - target:
+      kind: Deployment
+      name: mtool-(api|admin|participant)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value: [{name: ghcr}]
+  # main moves with every push, so always pull it.
+  - target:
+      kind: Deployment
+      name: mtool-(api|admin|participant)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always
+  - target:
+      kind: Deployment
+      name: mtool-api
+    patch: |-
+      - op: add
+        path: /spec/template/spec/initContainers/0/imagePullPolicy
+        value: Always

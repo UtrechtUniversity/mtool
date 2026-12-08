@@ -1,4 +1,4 @@
-import { healthResponse } from "@mtool/schemas";
+import { healthResponse, readyResponse } from "@mtool/schemas";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "./db/client.ts";
 import { testApp } from "./test-util.ts";
@@ -6,7 +6,7 @@ import { testApp } from "./test-util.ts";
 // Port 1 is never a Postgres server, so the connection fails fast.
 const unreachable = createDb("postgres://mtool:mtool@127.0.0.1:1/mtool");
 
-describe("GET /api/health", () => {
+describe("health and readiness without a database", () => {
   const { app } = testApp(unreachable.db);
   afterAll(async () => {
     await app.close();
@@ -17,6 +17,12 @@ describe("GET /api/health", () => {
     const res = await app.inject({ method: "GET", url: "/api/health" });
     expect(res.statusCode).toBe(200);
     expect(healthResponse.parse(res.json())).toEqual({ status: "ok", database: "unavailable" });
+  });
+
+  it("is not ready, with 503", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/ready" });
+    expect(res.statusCode).toBe(503);
+    expect(readyResponse.parse(res.json())).toEqual({ database: "unavailable" });
   });
 });
 
@@ -59,5 +65,11 @@ describe.runIf(process.env.DATABASE_URL)("GET /api/health with a database", () =
   it("reports the database as ok", async () => {
     const res = await app.inject({ method: "GET", url: "/api/health" });
     expect(res.json()).toEqual({ status: "ok", database: "ok" });
+  });
+
+  it("is ready", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/ready" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ database: "ok" });
   });
 });
