@@ -2,7 +2,7 @@
 
 ## Rebuild (TypeScript)
 
-The rebuild lives in a pnpm monorepo and rebuilds the functionality of the Heidelberg version. The previous versions, including the Clojure version, are kept locally for reference in `legacy/`, which is not in git.
+The rebuild lives in a pnpm monorepo and rebuilds the functionality of the Heidelberg version. The previous versions, including the Clojure version, are kept locally for reference in `legacy/`, which is not in git. The original version is [m-tool-research/mtool-web](https://github.com/m-tool-research/mtool-web). The deployed Heidelberg version is not its latest commit but [`b5c7551`](https://github.com/m-tool-research/mtool-web/commit/b5c7551bf721306202322dd857918582dd40bb43) (March 2023), 96 commits before `main`; the rebuild follows the deployed version.
 
 ```
 apps/admin         React Router (framework mode, ssr: false) — admin interface
