@@ -7,6 +7,14 @@ resources:
   - ../../base
   - imagestreams.yaml
 patches:
+  # With a single instance the operator's PodDisruptionBudget allows no disruption, which blocks node drains.
+  - target:
+      kind: Cluster
+      name: mtool-db
+    patch: |-
+      - op: add
+        path: /spec/enablePDB
+        value: false
   # A new :main in the image streams rolls the Deployments out.
   - target:
       kind: Deployment
