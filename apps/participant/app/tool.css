@@ -1,0 +1,257 @@
+/* Based on the reference version (resources/public/participant/tool.css). */
+html,
+body {
+  font-family: Roboto, sans-serif;
+  font-size: 16px;
+  color: #000000;
+  background-color: #ffffff;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.screen {
+  /* On tablets 100vh includes the area behind the address bar; 100vh stays for browsers without dvh. */
+  margin: 0;
+  background-color: #ffffff;
+  height: 100vh;
+  height: 100dvh;
+  position: relative;
+}
+
+.centered {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 90vw;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.explanation {
+  text-align: center;
+}
+
+.message {
+  font-size: 16px;
+  text-align: center;
+  white-space: pre-line;
+}
+
+.video-screen {
+  display: flex;
+  align-items: center;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.video-screen video {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  height: 100dvh;
+  object-fit: contain;
+}
+
+.video-loading {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.9);
+  font-size: 16px;
+  pointer-events: none;
+}
+
+.video-nav {
+  width: 80px;
+  flex: none;
+  border: 0;
+  background: none;
+  height: auto;
+  padding: 0;
+  cursor: pointer;
+}
+
+.video-nav img {
+  height: 80px;
+  display: block;
+}
+
+.canvas-host canvas {
+  display: block;
+}
+
+/* The help image of an own Practice task (#26); more visible than the half transparent default image. */
+.practice-help {
+  position: fixed;
+  box-sizing: border-box;
+  border: 1px solid #bbbbbb;
+  background: #ffffff;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.practice-help-image {
+  width: 100%;
+  height: 100%;
+}
+
+.practice-help-enlarge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 32px;
+  height: 32px;
+  padding: 2px;
+  border: 0;
+  background: #ffffff;
+  color: #000000;
+  cursor: zoom-in;
+  pointer-events: auto;
+}
+
+.practice-help svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.practice-help-large svg {
+  display: block;
+  width: 100%;
+  max-height: 75vh;
+}
+
+/* Unobtrusive, so it never covers icons or buttons. */
+.save-status {
+  position: fixed;
+  left: 8px;
+  bottom: 4px;
+  margin: 0;
+  font-size: 12px;
+  color: #6b7280;
+  pointer-events: none;
+}
+
+/* Unobtrusive, like the save status: the offline app shows no pop-ups about the connection. */
+.connection-status {
+  position: fixed;
+  right: 8px;
+  bottom: 4px;
+  margin: 0;
+  font-size: 12px;
+  color: #6b7280;
+  pointer-events: none;
+}
+
+/* Over the row at the top of the left panel that the canvas keeps free for it (#25). */
+.new-concept {
+  position: fixed;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 14px;
+}
+
+.new-concept label {
+  font-weight: 600;
+}
+
+.new-concept-error {
+  position: absolute;
+  top: 100%;
+  left: 8px;
+  right: 8px;
+  z-index: 1;
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: #b91c1c;
+  background-color: #ffffff;
+  border: 1px solid #fca5a5;
+  border-radius: 4px;
+}
+
+/* In the bottom row of the left panel, next to the replay button (#30); the zoom buttons in the bottom right corner of the drawing area (#242). */
+.audio-toggle,
+.reminder-button,
+.zoom-button {
+  position: fixed;
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #000000;
+  cursor: pointer;
+}
+
+.audio-toggle[data-audio="off"] {
+  color: #6b7280;
+}
+
+/* On the drawing area, so the icons and arrows under them don't show through. */
+.zoom-button {
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background-color: #ffffff;
+}
+
+.zoom-button:disabled {
+  color: #9ca3af;
+  cursor: default;
+}
+
+/* A right panel label (#244) lies over the buttons next to it, also while it fades out, so clicks go through it. */
+[data-radix-popper-content-wrapper]:has(> .panel-tooltip) {
+  pointer-events: none;
+}
+
+/* An instruction text instead of the video (#31), between the previous and next buttons. */
+.instruction-text {
+  flex: 1;
+  min-width: 0;
+  max-height: 100vh;
+  box-sizing: border-box;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.instruction-text > * {
+  max-width: 48rem;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Above the start and end icon (#36); clicks pass through to the canvas. */
+.icon-badge {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #ffffff;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.icon-badge[data-badge="Start"] {
+  background-color: #15803d;
+}
+
+.icon-badge[data-badge="End"] {
+  background-color: #b91c1c;
+}

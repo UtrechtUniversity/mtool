@@ -1,0 +1,11 @@
+# Rebuild (TypeScript monorepo)
+node_modules/
+.react-router/
+apps/*/build/
+.env
+playwright-report/
+test-results/
+.DS_Store
+# Reference code of the previous versions, see README
+legacy/
+apps/api/media/

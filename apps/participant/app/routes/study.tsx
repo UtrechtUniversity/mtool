@@ -1,0 +1,894 @@
+import volumeOffIcon from "@material-symbols/svg-400/outlined/volume_off.svg";
+import volumeUpIcon from "@material-symbols/svg-400/outlined/volume_up.svg";
+import fitScreenIcon from "@material-symbols/svg-400/outlined/fit_screen.svg";
+import zoomInIcon from "@material-symbols/svg-400/outlined/zoom_in.svg";
+import zoomOutIcon from "@material-symbols/svg-400/outlined/zoom_out.svg";
+// A placeholder until the icon of the design arrives (#243).
+import reminderIcon from "@material-symbols/svg-400/outlined/assignment.svg";
+import {
+  audioButtonPlace,
+  BarChartCanvas,
+  canvasSettings,
+  factorSettings,
+  firstStep,
+  fixedIconName,
+  isCanvasStep,
+  MappingCanvas,
+  nextStep,
+  preloadImages,
+  PRACTICE_FIXED_ICON,
+  PRACTICE_ICONS,
+  practiceHelpSvg,
+  practiceSolutionCorrect,
+  previousMappingScreen,
+  previousStep,
+  rightPanelLayout,
+  steps,
+  type Box,
+  type ButtonLabel,
+  type CanvasStep,
+  type FlowStudy,
+  type IconLabel,
+  type MappingSnapshot,
+  type Step,
+  type VideoStep,
+  ZOOM_MAX,
+  ZOOM_MIN,
+  zoomButtonPlaces,
+} from "@mtool/mapping";
+import { absoluteUrl, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, type ParticipantStudy, type SessionData } from "@mtool/schemas";
+import { Button } from "@mtool/ui/components/button";
+import { Icon } from "@mtool/ui/components/icon";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@mtool/ui/components/dialog";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Link, type ShouldRevalidateFunctionArgs, useLocation, useNavigate } from "react-router";
+import { IconLabels } from "../components/icon-labels";
+import { ButtonLabels, PanelTooltip } from "../components/panel-tooltip";
+import { NewConcept } from "../components/new-concept";
+import { PracticeHelpImage } from "../components/practice-help";
+import { FaqDialog } from "../components/faq";
+import { RichText } from "../components/rich-text";
+import { pauseAudio, playAudio, preloadAudio } from "../lib/audio";
+import { Autosave, type SaveStatus } from "../lib/autosave";
+import {
+  clearAudioChoice,
+  closeOfflineSession,
+  clearFinalUpload,
+  closeSession,
+  fetchStudy,
+  finalUploads,
+  loadAudioChoice,
+  loadModels,
+  markSubmitted,
+  openOfflineSession,
+  openSession,
+  ownSubmittedUser,
+  saveAudioChoice,
+  saveFinalUpload,
+  saveModel,
+  secondsSince,
+  surveyUrl,
+  upload,
+  type ParticipantSession,
+  type SavedModels,
+} from "../lib/session";
+import { seededShuffle } from "../lib/shuffle";
+import { studyImages } from "../offline/download";
+import { saveOffline, useOfflineSync } from "../offline/sync";
+import type { Route } from "./+types/study";
+
+export async function clientLoader({ params }: Route.ClientLoaderArgs) {
+  try {
+    return { study: await fetchStudy(params.id), unreachable: false };
+  } catch {
+    return { study: null, unreachable: true };
+  }
+}
+
+export function meta({ loaderData }: Route.MetaArgs) {
+  return [{ title: loaderData?.study?.title ?? "M-Tool" }];
+}
+
+// Moving between the screens of a study only changes the URL hash (#27); the study stays loaded.
+export function shouldRevalidate({ currentUrl, nextUrl }: ShouldRevalidateFunctionArgs) {
+  return currentUrl.pathname !== nextUrl.pathname;
+}
+
+type Screen = "menu" | "consent" | "decline" | "video" | CanvasStep | "thankYouScreen";
+type ResultStep = Exclude<CanvasStep, "practiceMapping">;
+// Where the participant is, kept in the URL hash so the browser's back and forward buttons and a
+// reload lead to the same screen (#27). The start screen has no hash.
+type Place = "menu" | "consent" | "decline" | Step;
+const placeOf = (hash: string) => (hash.slice(1) || "menu") as Place;
+const hashOf = (p: Place) => (p === "menu" ? "" : p);
+
+// The plain HTML buttons of the reference version, at its 16px font size.
+const participantButton = "h-9 text-base font-normal";
+
+const CANVAS_STEPS: CanvasStep[] = ["practiceMapping", "mapping1", "mapping2", "barChartDrawing"];
+const RESULT_STEPS: Screen[] = ["mapping1", "mapping2", "barChartDrawing"];
+const UNWARNED: Screen[] = ["menu", "consent", "decline", "thankYouScreen"];
+const resultField = { mapping1: "mapping1Result", mapping2: "mapping2Result", barChartDrawing: "barChartResult" } as const;
+
+export default function Study({ loaderData }: Route.ComponentProps) {
+  const { study, unreachable } = loaderData;
+  if (!study) return <Message text={unreachable ? NOT_OFFLINE : "No study with given ID!"} />;
+  return <StudyRunner study={study} />;
+}
+
+export const NOT_OFFLINE = "This page is not available offline. Please connect to the internet and try again.";
+
+export function Message({ text, children }: { text: string; children?: React.ReactNode }) {
+  return (
+    <div className="screen">
+      <div className="centered explanation">
+        <p>{text}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function flowOf(s: ParticipantStudy): FlowStudy {
+  return {
+    useConsent: s.useConsent,
+    practiceActivated: s.practice.activated,
+    useMapping1: !!s.mapping1,
+    useMapping2: !!s.mapping2,
+    useBarChart: !!s.barChart,
+    skippedInstructions: VIDEO_STEPS.filter((step) => instructionOf(s, step).kind === "none"),
+  };
+}
+
+const VIDEO_STEPS: VideoStep[] = ["introduction", "mapping1Instructions", "mapping2Instructions", "barChartInstructions"];
+
+/** What an instruction step shows (#31); the bar chart has its video only. */
+function instructionOf(s: ParticipantStudy, step: VideoStep) {
+  const i = step === "introduction" ? s.introduction : step === "mapping1Instructions" ? s.mapping1 : step === "mapping2Instructions" ? s.mapping2 : null;
+  return { kind: i?.instruction ?? "video", text: i?.instructionText ?? "" };
+}
+
+const videoUrl = (s: ParticipantStudy, step: VideoStep) =>
+  ({
+    introduction: s.introductionVideo,
+    mapping1Instructions: s.mapping1?.video,
+    mapping2Instructions: s.mapping2?.video,
+    barChartInstructions: s.barChart?.video,
+  })[step] ?? "";
+
+const screenAudio = (s: ParticipantStudy, step: CanvasStep) =>
+  ({ practiceMapping: s.practice.audio, mapping1: s.mapping1?.audio, mapping2: s.mapping2?.audio, barChartDrawing: s.barChart?.audio })[step] ?? "";
+
+/** The audio a screen plays when it opens, which the sound button turns on and off (#30). */
+function instructionSound(s: ParticipantStudy, screen: Screen) {
+  if (screen === "menu") return s.welcomeAudio;
+  if (screen === "thankYouScreen") return s.thankYouAudio;
+  return CANVAS_STEPS.includes(screen as CanvasStep) ? screenAudio(s, screen as CanvasStep) : "";
+}
+
+/** On the bar chart the sound button lines up with the replay button; on the welcome and thank-you pages nothing sits next to it, so it gets room below. */
+function liftedOffBarChart(button: { size: number; at: { x: number; y: number } }, screen: Screen) {
+  return screen === "barChartDrawing" ? button : { ...button, at: { ...button.at, y: button.at.y - button.size / 2 } };
+}
+
+type TextButton = "faq" | "help";
+
+/** The text buttons of a screen in the right panel, from the top (#29). */
+function textButtonsOf(s: ParticipantStudy, screen: Screen): TextButton[] {
+  if (screen === "practiceMapping") return s.practice.helpText ? ["help"] : [];
+  if (screen !== "mapping1" && screen !== "mapping2") return [];
+  return s[screen]?.faq?.length ? ["faq"] : [];
+}
+
+/** Whether a screen has a Task reminder button, an icon next to replay (#243). */
+const hasReminder = (s: ParticipantStudy, screen: Screen) => (screen === "mapping1" || screen === "mapping2") && !!s[screen]?.reminder;
+
+// Increases with every build, also across page loads, so the server can keep the newest upload of a screen.
+let lastVersion = 0;
+const nextVersion = () => (lastVersion = Math.max(Date.now(), lastVersion + 1));
+
+function resultOf(canvas: MappingCanvas | BarChartCanvas | undefined, start = new Date(), duration = secondsSince(start)) {
+  const base = { start: String(start), duration, version: nextVersion() };
+  if (canvas instanceof BarChartCanvas) return { ...base, bars: canvas.result() };
+  const customIcons = canvas?.customIcons() ?? [];
+  return { ...base, connections: canvas?.result() ?? [], layout: canvas?.layout(), fixedIcon: canvas?.fixedIconResult(), ...(customIcons.length ? { customIcons } : {}) };
+}
+
+/**
+ * The participant flow of the reference version (participant/tool.js and participant.html).
+ * `offline`: the study runs from the device (see routes/offline-study.tsx); the responses are
+ * stored on the device until they are uploaded.
+ */
+export function StudyRunner({ study, offline = false }: { study: ParticipantStudy; offline?: boolean }) {
+  const flow = flowOf(study);
+  const [screen, setScreen] = useState<Screen>("menu");
+  const [videoStep, setVideoStep] = useState<VideoStep>("introduction");
+  const [userId, setUserId] = useState("");
+  // Canvas callbacks are created once; refs keep them current.
+  const userIdRef = useRef("");
+  // Canvas callbacks read the current screen and sound setting from refs.
+  const screenRef = useRef<Screen>("menu");
+  const [audioOn, setAudioOn] = useState(false);
+  const audioOnRef = useRef(false);
+  const [windowSize, setWindowSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const navigate = useNavigate();
+  const { hash } = useLocation();
+  const place = useRef<Place>(placeOf(hash));
+  const submitted = useRef(false);
+  const [submitStep, setSubmitStep] = useState<ResultStep | null>(null);
+  const [practiceWarning, setPracticeWarning] = useState(false);
+  // The message of the direction check (#36), shown in the same pop-up as the practice warning.
+  const [directionMessage, setDirectionMessage] = useState("");
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [faqOpen, setFaqOpen] = useState(false);
+  const [practiceHelpOpen, setPracticeHelpOpen] = useState(false);
+  const [iconLabels, setIconLabels] = useState<Partial<Record<Screen, IconLabel[]>>>({});
+  const [buttonLabels, setButtonLabels] = useState<Partial<Record<Screen, ButtonLabel[]>>>({});
+  const [newConceptBoxes, setNewConceptBoxes] = useState<Partial<Record<Screen, Box>>>({});
+  const [zooms, setZooms] = useState<Partial<Record<Screen, number>>>({});
+  // A concept added before the icons and a saved model are in place would take their names and order.
+  const [readyScreens, setReadyScreens] = useState<Partial<Record<Screen, true>>>({});
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hosts = useRef<Partial<Record<CanvasStep, HTMLDivElement | null>>>({});
+  const canvases = useRef<Partial<Record<CanvasStep, MappingCanvas | BarChartCanvas>>>({});
+  const starts = useRef<Partial<Record<CanvasStep, Date>>>({});
+  const started = useRef(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const autosave = useRef<Autosave<ResultStep>>(null);
+  // Fixed when the participant leaves a screen, so a later retry does not count the time spent elsewhere.
+  const durations = useRef<Partial<Record<CanvasStep, number>>>({});
+  const session = useRef<ParticipantSession>(null);
+  const savedModels = useRef<SavedModels>({});
+  const send = offline ? saveOffline : upload;
+  const sync = useOfflineSync(offline);
+
+  // A participant who already submitted in this tab sees the thank-you page again; a returning one
+  // continues on the screen in the URL, with the saved model.
+  const resume = useEffectEvent((id: string, alreadySubmitted: boolean, isNew: boolean) => {
+    for (const data of finalUploads(study.id)) deliverFinal(data);
+    userIdRef.current = id;
+    setUserId(id);
+    if (alreadySubmitted) {
+      submitted.current = true;
+      displayThankYou(true);
+      return;
+    }
+    const target = isNew ? "menu" : place.current;
+    if (target === "menu" || target === "decline" || !reachable(target)) {
+      showScreen("menu", "menu", true);
+      playInstruction(study.welcomeAudio);
+    } else if (target === "consent") showScreen("consent");
+    else displayStep(target);
+  });
+
+  // The browser's back or forward button changed the hash.
+  const followHistory = useEffectEvent((target: Place) => {
+    if (target === place.current) return;
+    setSubmitStep(null);
+    if (submitted.current) {
+      place.current = target;
+      displayThankYou(true);
+      return;
+    }
+    if (!reachable(target)) {
+      void navigate({ search: window.location.search, hash: hashOf(place.current) }, { replace: true });
+      return;
+    }
+    const from = screen;
+    if (from === "practiceMapping" || from === "mapping1" || from === "mapping2" || from === "barChartDrawing") {
+      leaveCanvas(from);
+      if (from !== "practiceMapping") autosave.current?.change(from);
+      autosave.current?.flush();
+    }
+    place.current = target;
+    if (target === "menu" || target === "consent" || target === "decline") showScreen(target);
+    else displayStep(target);
+  });
+
+  // Before the start, so the first run sees the hash the page was opened with.
+  useEffect(() => followHistory(placeOf(hash)), [hash]);
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    // From the welcome page on, so the screens open without waiting for their icons (#69).
+    preloadImages(studyImages(study));
+    if (study.practice.activated && study.practice.failFeedback === "audio") preloadAudio(study.practice.failAudio);
+    if (study.mapping1?.directionCheck || study.mapping2?.directionCheck) {
+      preloadAudio(DEFAULT_MEDIA.connectionFailAudio);
+      preloadAudio(DEFAULT_MEDIA.pathFailAudio);
+    }
+    void (async () => {
+      const done = await ownSubmittedUser(study.id);
+      const s = done === null ? await (offline ? openOfflineSession(study.id) : openSession(study.id)) : null;
+      session.current = s;
+      if (s?.isNew) void send(study.id, { id: s.userId, startedAt: new Date(s.sessionStart).toISOString() });
+      else if (s) savedModels.current = loadModels(study.id, s.userId);
+      // The choice belongs to the participant who made it, not to the next one in this tab.
+      if (s?.isNew) clearAudioChoice(study.id);
+      const on = loadAudioChoice(study.id) ?? !!study.instructionAudio;
+      audioOnRef.current = on;
+      setAudioOn(on);
+      resume(done ?? s?.userId ?? "", done !== null, s?.isNew ?? false);
+    })();
+  }, [study, offline, send]);
+
+  useEffect(() => {
+    const saver = new Autosave<ResultStep>({
+      build: (keys) => ({ id: userIdRef.current, ...Object.fromEntries(keys.map((key) => [resultField[key], resultOf(canvases.current[key], starts.current[key], durations.current[key])])) }),
+      send: (data) => send(study.id, data),
+      onStatus: setSaveStatus,
+    });
+    autosave.current = saver;
+    const leave = () => saver.flush(true);
+    const hidden = () => document.visibilityState === "hidden" && saver.flush(true);
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", hidden);
+      saver.dispose();
+    };
+  }, [study, send]);
+
+  // A session is never resumed in another tab (#164), so the browser asks before the tab is closed
+  // or left. Not before consent, where nothing is lost, and not after submitting.
+  const unfinished = !UNWARNED.includes(screen);
+  useEffect(() => {
+    if (!unfinished) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unfinished]);
+
+  useEffect(() => {
+    const all = canvases.current;
+    const resizeAll = () => {
+      for (const c of Object.values(all)) void c?.resize(window.innerWidth, window.innerHeight);
+      setWindowSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener("resize", resizeAll);
+    return () => {
+      window.removeEventListener("resize", resizeAll);
+      for (const c of Object.values(all)) c?.dispose();
+    };
+  }, []);
+
+  function setAudio(on: boolean) {
+    audioOnRef.current = on;
+    setAudioOn(on);
+  }
+
+  // When the browser blocks autoplay, the button shows the sound as off, so one tap starts it.
+  function playInstruction(src: string) {
+    if (!audioOnRef.current || !src) return;
+    void playAudio(src).then((ok) => {
+      if (!ok && audioOnRef.current) setAudio(false);
+    });
+  }
+
+  function toggleAudio() {
+    const on = !audioOnRef.current;
+    setAudio(on);
+    saveAudioChoice(study.id, on);
+    if (on) playInstruction(instructionSound(study, screenRef.current));
+    else pauseAudio();
+  }
+
+  /** Whether the browser may lead to `p`; the thank-you page only comes after submitting. */
+  function reachable(p: Place) {
+    if (p === "menu" || p === "decline") return true;
+    if (p === "consent") return study.useConsent;
+    return p !== "thankYouScreen" && steps(flow).includes(p);
+  }
+
+  // Optional parameters instead of defaults: React Router's build can't split a route module whose
+  // exported component has default parameters in nested functions.
+  function showScreen(next: Screen, where?: Place, replace?: boolean) {
+    const at = where ?? (next as Place);
+    if (at !== place.current) {
+      place.current = at;
+      void navigate({ search: window.location.search, hash: hashOf(at) }, { replace: replace === true });
+    }
+    screenRef.current = next;
+    pauseAudio();
+    videoRef.current?.pause();
+    setScreen(next);
+    setReminderOpen(next === "mapping1" || next === "mapping2");
+    setFaqOpen(false);
+  }
+
+  function displayVideo(step: VideoStep) {
+    showScreen("video", step);
+    setVideoStep(step);
+    const video = videoRef.current;
+    if (video && instructionOf(study, step).kind === "video") {
+      setVideoLoading(true);
+      video.src = videoUrl(study, step);
+      void video.play().catch(() => undefined);
+    }
+  }
+
+  function displayCanvas(step: CanvasStep) {
+    showScreen(step);
+    playInstruction(screenAudio(study, step));
+    starts.current[step] = new Date();
+    delete durations.current[step];
+    const existing = canvases.current[step];
+    if (existing) {
+      if (existing instanceof MappingCanvas) existing.reset();
+      return;
+    }
+    const host = hosts.current[step];
+    if (!host) return;
+    const el = document.createElement("canvas");
+    host.replaceChildren(el);
+    const common = {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      onNext: () => onNext(step),
+      onPrevious: () => {
+        leaveCanvas(step);
+        autosave.current?.flush();
+        goBack(step);
+      },
+      onReplay: () => void playAudio(screenAudio(study, step)),
+      onChange: step === "practiceMapping" ? undefined : () => onCanvasChange(step),
+    };
+    const saved = savedModels.current[step];
+    delete savedModels.current[step];
+    const markReady = (ready: Promise<void>) =>
+      void ready.then(() => {
+        host.dataset.ready = "true";
+        setReadyScreens((all) => ({ ...all, [step]: true }));
+      });
+    if (step === "barChartDrawing") {
+      const chart = new BarChartCanvas(el, { ...common, barChart: study.barChart!, showPrevious: previousMappingScreen(flow, step) !== null });
+      canvases.current[step] = chart;
+      markReady(Array.isArray(saved) ? chart.restore(saved as number[]) : chart.ready);
+      return;
+    }
+    const task = step === "practiceMapping" ? study.practice.task : null;
+    const mapping =
+      step === "practiceMapping"
+        ? {
+            icons: task?.icons ?? PRACTICE_ICONS,
+            fixedIcon: task ? task.fixedIcon : PRACTICE_FIXED_ICON,
+            fixedIconName: task ? task.fixedIconName : fixedIconName(PRACTICE_FIXED_ICON),
+            fixedIconPosition: "right-center" as const,
+            fixedIconMovable: true,
+          }
+        : step === "mapping1"
+          ? study.mapping1!
+          : study.mapping2!;
+    const screen = step === "practiceMapping" ? null : step === "mapping1" ? study.mapping1! : study.mapping2!;
+    const canvas = new MappingCanvas(el, {
+      ...common,
+      startIcon: screen?.startIcon,
+      startIconName: screen?.startIconName,
+      startIconPosition: screen?.startIconPosition,
+      startIconMovable: screen?.startIconMovable,
+      directionCheck: screen?.directionCheck,
+      onDirectionError: () => {
+        setDirectionMessage(study.directionErrorMessage || DEFAULT_DIRECTION_ERROR_MESSAGE);
+        void playAudio(DEFAULT_MEDIA.connectionFailAudio);
+      },
+      mappingType: step,
+      icons: mapping.icons,
+      // Seeded by the session, so going back to the screen or reloading keeps the order. Only the panel places
+      // are shuffled: a saved model refers to icons by index, also when the researcher changes the setting later.
+      panelOrder: screen?.randomizedIcons ? seededShuffle(mapping.icons.map((_, i) => i), `${userIdRef.current}/${step}`) : undefined,
+      fixedIcon: mapping.fixedIcon,
+      fixedIconName: mapping.fixedIconName || (mapping.fixedIcon ? fixedIconName(mapping.fixedIcon) : ""),
+      fixedIconPosition: mapping.fixedIconPosition,
+      fixedIconMovable: mapping.fixedIconMovable,
+      ownPractice: !!task,
+      arrows: {
+        usePositiveArrows: study.usePositiveArrows,
+        useNegativeArrows: study.useNegativeArrows,
+        useDoubleHeadedArrows: study.useDoubleHeadedArrows,
+        useWeightedArrows: study.useWeightedArrows,
+      },
+      showPrevious: true,
+      textButtons: textButtonsOf(study, step).length,
+      reminderButton: hasReminder(study, step),
+      onIconLabels: (labels) => setIconLabels((all) => ({ ...all, [step]: labels })),
+      onButtonLabels: (labels) => setButtonLabels((all) => ({ ...all, [step]: labels })),
+      customIcons: step !== "practiceMapping" && !!study.customIcons,
+      onNewConceptBox: (box) => setNewConceptBoxes((all) => ({ ...all, [step]: box })),
+      onZoom: (zoom) => setZooms((all) => ({ ...all, [step]: zoom })),
+      wheelZoom: study.wheelZoom !== false,
+      placeIcons: study.placeIcons ?? "drag",
+      zoomButtons: true,
+      playAudio: (src) => void playAudio(src),
+    });
+    canvases.current[step] = canvas;
+    markReady(saved && step !== "practiceMapping" ? canvas.restore(saved as MappingSnapshot) : canvas.ready);
+  }
+
+  function onCanvasChange(step: ResultStep) {
+    const c = canvases.current[step];
+    if (c) saveModel(study.id, userIdRef.current, step, c.snapshot());
+    autosave.current?.change(step);
+  }
+
+  function onNext(step: CanvasStep) {
+    const next = nextStep(flow, step);
+    if (step === "practiceMapping") {
+      const canvas = canvases.current.practiceMapping as MappingCanvas | undefined;
+      if (canvas && practiceSolutionCorrect(canvas.result(), study.practice.task?.solution)) displayStep(next);
+      else if (study.practice.failFeedback === "text") setPracticeWarning(true);
+      else void playAudio(study.practice.failAudio);
+      return;
+    }
+    const canvas = canvases.current[step];
+    if (canvas instanceof MappingCanvas && canvas.pathMissing()) {
+      setDirectionMessage(study.pathErrorMessage || DEFAULT_PATH_ERROR_MESSAGE);
+      void playAudio(DEFAULT_MEDIA.pathFailAudio);
+      return;
+    }
+    if (next === "thankYouScreen") {
+      setSubmitStep(step);
+      return;
+    }
+    leaveCanvas(step);
+    autosave.current?.change(step);
+    autosave.current?.flush();
+    displayStep(next);
+  }
+
+  /** "Submit" confirmed on the last screen: the session gets its end time and can't be changed any more. */
+  function submit(step: ResultStep) {
+    setSubmitStep(null);
+    leaveCanvas(step);
+    // One upload with every screen and the start time, so it is complete even when an earlier
+    // upload is still on its way; that one is refused once this one has locked the session.
+    autosave.current?.dispose();
+    const start = session.current?.sessionStart;
+    const data: SessionData = {
+      id: userIdRef.current,
+      ...(start && { startedAt: new Date(start).toISOString(), duration: secondsSince(new Date(start)) }),
+      finishedAt: new Date().toISOString(),
+      ...Object.fromEntries(
+        (Object.keys(resultField) as ResultStep[]).filter((key) => canvases.current[key]).map((key) => [resultField[key], resultOf(canvases.current[key], starts.current[key], durations.current[key])]),
+      ),
+    };
+    saveFinalUpload(study.id, data);
+    deliverFinal(data);
+    submitted.current = true;
+    if (offline) closeOfflineSession(study.id);
+    else closeSession(study.id);
+    markSubmitted(study.id, userIdRef.current);
+    displayThankYou();
+    playInstruction(study.thankYouAudio);
+  }
+
+  // Retried until the server has it; a reload or a new tab carries on from storage.
+  function deliverFinal(data: SessionData) {
+    void send(study.id, data).then((ok) => {
+      if (ok) clearFinalUpload(study.id, data.id);
+      else setTimeout(() => deliverFinal(data), 5000);
+    });
+  }
+
+  function leaveCanvas(step: CanvasStep) {
+    const start = starts.current[step];
+    if (start) durations.current[step] = secondsSince(start);
+  }
+
+  function displayStep(step: Step) {
+    if (step === "thankYouScreen") displayThankYou();
+    else if (isCanvasStep(step)) displayCanvas(step);
+    else displayVideo(step);
+  }
+
+  function displayThankYou(replace?: boolean) {
+    showScreen("thankYouScreen", "thankYouScreen", replace);
+  }
+
+  function videoForward() {
+    displayStep(nextStep(flow, videoStep));
+  }
+
+  function goBack(from: Step) {
+    const previous = previousStep(flow, from);
+    if (previous === "menu" || previous === "consent") showScreen(previous);
+    else displayStep(previous);
+  }
+
+  const start = () => (study.useConsent ? showScreen("consent") : displayStep(firstStep(flow)));
+  // The API makes these links absolute, but studies downloaded to the device before that still have them as entered.
+  const surveyLink = surveyUrl(absoluteUrl(study.survey), userId);
+  const consentLink = absoluteUrl(study.consentLink);
+  const shown = (s: Screen) => ({ display: screen === s ? "block" : "none" });
+  const instruction = instructionOf(study, videoStep);
+  const sound = instructionSound(study, screen);
+  const cs = canvasSettings(windowSize.w, windowSize.h);
+  const textButtons = textButtonsOf(study, screen);
+  const panel = rightPanelLayout(cs, textButtons.length, hasReminder(study, screen));
+  const panelBox = { left: cs.w - cs.rightSideWidth, width: cs.rightSideWidth };
+  const onMappingScreen = screen === "practiceMapping" || screen === "mapping1" || screen === "mapping2";
+  const audioButton = onMappingScreen ? { size: panel.iconSize, at: panel.sound } : liftedOffBarChart(audioButtonPlace(cs), screen);
+  const textButtonLabel: Record<TextButton, string> = { faq: "FAQ", help: "Help" };
+  const openTextButton: Record<TextButton, () => void> = { faq: () => setFaqOpen(true), help: () => setPracticeHelpOpen(true) };
+  // With the icon size of the screen's canvas, so the zoom buttons stay clear of a fixed icon in their corner.
+  const zoomIcons = screen === "practiceMapping" ? (study.practice.task?.icons ?? PRACTICE_ICONS).length : screen === "mapping1" || screen === "mapping2" ? (study[screen]?.icons.length ?? 0) : 0;
+  const zoomIconSize = onMappingScreen ? factorSettings(cs, screen, zoomIcons, screen !== "practiceMapping" && !!study.customIcons).iconSize : 0;
+  const zoomButtons = zoomButtonPlaces(cs, zoomIconSize);
+  const zoom = zooms[screen];
+  const reminder = screen === "mapping1" || screen === "mapping2" ? (study[screen]?.reminder ?? "") : "";
+  const faq = screen === "mapping1" || screen === "mapping2" ? (study[screen]?.faq ?? []) : [];
+  const practiceTask = study.practice.task;
+  const practiceHelpText = screen === "practiceMapping" ? (study.practice.helpText ?? "") : "";
+
+  return (
+    <>
+      <div className="screen" style={shown("menu")} data-screen="menu">
+        <div className="centered">
+          <RichText className="message my-4" html={study.welcome} />
+          <br />
+          <Button id="btn-introduction" type="button" variant="outline" className={`${participantButton} w-full`} onClick={start}>
+            Start
+          </Button>
+        </div>
+      </div>
+
+      <div className="screen" style={shown("consent")} data-screen="consent">
+        <div className="centered">
+          <h2 className="my-5 text-2xl font-bold">Consent Form</h2>
+          {study.consentText.trim() && <RichText className="message my-4" html={study.consentText} />}
+          {consentLink && (
+            <a href={consentLink} target="_blank" rel="noopener noreferrer" className="underline">
+              Link to external consent page
+            </a>
+          )}
+          <br />
+          <Button type="button" variant="outline" className={participantButton} onClick={() => displayStep(firstStep(flow))}>
+            Accept
+          </Button>
+          <br />
+          <br />
+          <Button
+            type="button"
+            variant="outline"
+            className={participantButton}
+            onClick={() => {
+              if (consentLink) window.location.href = consentLink;
+              else showScreen("decline");
+            }}
+          >
+            Decline
+          </Button>
+        </div>
+      </div>
+
+      <div className="screen" style={shown("decline")} data-screen="decline">
+        <div className="centered explanation">
+          <p>
+            Thank you for your interest in this study. You have clicked &apos;decline&apos; in response to the information on the consent form page. Because you did
+            not provide your consent to participate in the study, this is the end of the study. If you did not intend to decline to participate, please refresh
+            your browser to restart the study.
+          </p>
+        </div>
+      </div>
+
+      <div className="screen video-screen" style={{ display: screen === "video" ? "flex" : "none" }} data-screen="video">
+        <button type="button" className="video-nav" aria-label="Previous" onClick={() => goBack(videoStep)}>
+          <img src="/participant/buttons/previous.png" alt="" />
+        </button>
+        {instruction.kind === "text" && <RichText className="instruction-text" html={instruction.text} />}
+        <video ref={videoRef} controls onEnded={videoForward} onCanPlay={() => setVideoLoading(false)} onError={() => setVideoLoading(false)} hidden={instruction.kind === "text"} />
+        {videoLoading && (
+          <p className="video-loading" role="status">
+            Loading...
+          </p>
+        )}
+        <button type="button" className="video-nav" aria-label="Next" onClick={videoForward}>
+          <img src="/participant/buttons/next.png" alt="" />
+        </button>
+      </div>
+
+      {CANVAS_STEPS.map((step) => (
+        <div key={step} className="screen canvas-host" style={shown(step)} data-screen={step} ref={(el) => void (hosts.current[step] = el)} />
+      ))}
+      {iconLabels[screen] && <IconLabels key={screen} labels={iconLabels[screen]} />}
+      {buttonLabels[screen] && (
+        <ButtonLabels key={`buttons-${screen}`} labels={buttonLabels[screen]} panel={panelBox} onPress={(key) => (canvases.current[screen as CanvasStep] as MappingCanvas).press(key)} />
+      )}
+      {newConceptBoxes[screen] && readyScreens[screen] && (
+        <NewConcept key={`concept-${screen}`} box={newConceptBoxes[screen]} onAdd={(name) => (canvases.current[screen as CanvasStep] as MappingCanvas).addCustomIcon(name)} />
+      )}
+
+      {zoom !== undefined &&
+        (
+          [
+            { name: "Zoom out", place: zoomButtons.zoomOut, icon: zoomOutIcon, disabled: zoom <= ZOOM_MIN, zoom: (c: MappingCanvas) => c.zoomOut() },
+            { name: "Reset zoom", place: zoomButtons.reset, icon: fitScreenIcon, disabled: zoom === ZOOM_MIN, zoom: (c: MappingCanvas) => c.resetZoom() },
+            { name: "Zoom in", place: zoomButtons.zoomIn, icon: zoomInIcon, disabled: zoom >= ZOOM_MAX, zoom: (c: MappingCanvas) => c.zoomIn() },
+          ] as const
+        ).map((b) => (
+          <PanelTooltip key={b.name} label={b.name}>
+            <button
+              type="button"
+              className="zoom-button"
+              aria-label={b.name}
+              disabled={b.disabled}
+              style={{ left: b.place.at.x - b.place.size / 2, top: b.place.at.y - b.place.size / 2, width: b.place.size, height: b.place.size }}
+              onClick={() => b.zoom(canvases.current[screen as CanvasStep] as MappingCanvas)}
+            >
+              <Icon icon={b.icon} className="size-full" />
+            </button>
+          </PanelTooltip>
+        ))}
+
+      {sound && (
+        <PanelTooltip label="Sound on/off" panel={onMappingScreen ? panelBox : undefined}>
+          <button
+            type="button"
+            className="audio-toggle"
+            aria-label="Sound on/off"
+            aria-pressed={audioOn}
+            data-audio={audioOn ? "on" : "off"}
+            style={{ left: audioButton.at.x - audioButton.size / 2, top: audioButton.at.y - audioButton.size / 2, width: audioButton.size, height: audioButton.size }}
+            onClick={toggleAudio}
+          >
+            <Icon icon={audioOn ? volumeUpIcon : volumeOffIcon} className="size-full" />
+          </button>
+        </PanelTooltip>
+      )}
+
+      {screen === "practiceMapping" && practiceTask && (
+        <PracticeHelpImage
+          buttonClass={participantButton}
+          svg={practiceHelpSvg({
+            ...practiceTask,
+            arrows: {
+              usePositiveArrows: study.usePositiveArrows,
+              useNegativeArrows: study.useNegativeArrows,
+              useDoubleHeadedArrows: study.useDoubleHeadedArrows,
+              useWeightedArrows: study.useWeightedArrows,
+            },
+          })}
+        />
+      )}
+      {practiceHelpText && (
+        <>
+          <Dialog open={practiceHelpOpen} onOpenChange={setPracticeHelpOpen}>
+            <DialogContent showCloseButton={false} data-testid="practice-help-text">
+              <DialogTitle>Help</DialogTitle>
+              <DialogDescription className="text-base whitespace-pre-line text-foreground">{practiceHelpText}</DialogDescription>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline" className={participantButton}>
+                    Close
+                  </Button>
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
+
+      <Dialog open={practiceWarning} onOpenChange={setPracticeWarning}>
+        <DialogContent showCloseButton={false} data-testid="practice-warning">
+          <DialogTitle className="sr-only">Warning</DialogTitle>
+          <DialogDescription className="text-base whitespace-pre-line text-foreground">{study.practice.failText}</DialogDescription>
+          <DialogFooter>
+            <Button type="button" variant="outline" className={participantButton} onClick={() => setPracticeWarning(false)}>
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={directionMessage !== ""} onOpenChange={(open) => !open && setDirectionMessage("")}>
+        <DialogContent showCloseButton={false} data-testid="direction-message">
+          <DialogTitle className="sr-only">Warning</DialogTitle>
+          <DialogDescription className="text-base whitespace-pre-line text-foreground">{directionMessage}</DialogDescription>
+          <DialogFooter>
+            <Button type="button" variant="outline" className={participantButton} onClick={() => setDirectionMessage("")}>
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={submitStep !== null} onOpenChange={(open) => !open && setSubmitStep(null)}>
+        <DialogContent showCloseButton={false} data-testid="submit-confirmation">
+          <DialogHeader>
+            <DialogTitle>Submit</DialogTitle>
+            <DialogDescription className="text-base text-foreground">Are you sure? You can&apos;t make changes after submitting.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" className={participantButton} onClick={() => setSubmitStep(null)}>
+              Cancel
+            </Button>
+            <Button type="button" className={participantButton} onClick={() => submitStep && submit(submitStep)}>
+              Submit
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {saveStatus !== "idle" && RESULT_STEPS.includes(screen) && (
+        <p className="save-status" data-save-status={saveStatus} aria-live="polite">
+          {saveStatus === "saved" ? "Saved" : "Not saved, retrying"}
+        </p>
+      )}
+
+      {offline && !sync.online && (
+        <p className="connection-status" data-connection="offline" aria-live="polite">
+          Offline
+        </p>
+      )}
+
+      {textButtons.map((name, i) => {
+        const box = panel.text[i]!;
+        return (
+          <PanelTooltip key={name} label={textButtonLabel[name]} panel={panelBox}>
+            <Button
+              type="button"
+              variant="outline"
+              className="fixed z-1 px-1 text-sm font-normal transition-colors"
+              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+              onClick={openTextButton[name]}
+            >
+              <span className="truncate">{textButtonLabel[name]}</span>
+            </Button>
+          </PanelTooltip>
+        );
+      })}
+      {faq.length > 0 && <FaqDialog faq={faq} open={faqOpen} onOpenChange={setFaqOpen} buttonClass={participantButton} />}
+
+      {reminder && panel.reminder && (
+        <>
+          <PanelTooltip label="Task reminder" panel={panelBox}>
+            <button
+              type="button"
+              className="reminder-button"
+              aria-label="Task reminder"
+              style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
+              onClick={() => setReminderOpen(true)}
+            >
+              <Icon icon={reminderIcon} className="size-full" />
+            </button>
+          </PanelTooltip>
+          <Dialog open={reminderOpen} onOpenChange={setReminderOpen}>
+            <DialogContent aria-describedby={undefined} showCloseButton={false}>
+              <DialogHeader>
+                <DialogTitle>Task reminder</DialogTitle>
+              </DialogHeader>
+              <RichText className="max-h-[60vh] overflow-y-auto" html={reminder} />
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline" className={participantButton}>
+                    Close
+                  </Button>
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
+
+      <div className="screen" style={shown("thankYouScreen")} data-screen="thankYouScreen">
+        <div className="centered explanation">
+          <RichText className="message my-4" html={study.thanks} />
+          {surveyLink && (
+            <a id="survey-link" href={surveyLink} target="_blank" rel="noopener noreferrer" className="underline">
+              Survey Link
+            </a>
+          )}
+          {offline ? (
+            <p className="my-4">
+              Thank you for completing the study! <Link to="/offline" className="underline">Back to the studies on this device</Link>
+            </p>
+          ) : (
+            <p className="my-4">Thank you for completing the study! You can now close this tab.</p>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,77 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { createDb } from "../db/client.ts";
+import { loggedIn, testApp, uniqueEmail } from "../test-util.ts";
+
+describe.runIf(process.env.DATABASE_URL)("accounts", () => {
+  const conn = createDb(process.env.DATABASE_URL ?? "");
+  const t = testApp(conn.db);
+  afterAll(async () => {
+    await t.app.close();
+    await conn.close();
+  });
+  const inject = t.app.inject.bind(t.app);
+  const lastLink = () => t.mailer.sent.at(-1)!.text.split(" ").at(-1)!;
+  const idAndToken = (link: string) => link.split("/").slice(-2) as [string, string];
+
+  it("registers, refuses login until verified, then logs in", async () => {
+    const email = uniqueEmail();
+    expect((await inject({ method: "POST", url: "/api/accounts", payload: { email, password: "12345678" } })).statusCode).toBe(200);
+    expect(t.mailer.sent.at(-1)).toMatchObject({ to: email, subject: "M-Tool Account Verification" });
+    expect(lastLink()).toContain("http://localhost:5173/verify-account/");
+
+    const early = await inject({ method: "POST", url: "/api/login", payload: { email, password: "12345678" } });
+    expect(early.statusCode).toBe(400);
+    expect(early.json().message).toContain("has not been verified");
+
+    const [id, token] = idAndToken(lastLink());
+    expect((await inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token } })).statusCode).toBe(200);
+    // One-time token.
+    expect((await inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token } })).statusCode).toBe(400);
+
+    const login = await inject({ method: "POST", url: "/api/login", payload: { email: email.toUpperCase(), password: "12345678" } });
+    expect(login.statusCode).toBe(200);
+    const cookie = login.cookies.find((c) => c.name === "mtool_session")!;
+    const me = await inject({ method: "GET", url: "/api/me", headers: { cookie: `mtool_session=${cookie.value}` } });
+    expect(me.json()).toEqual({ id, email });
+  });
+
+  it("refuses a duplicate email, a short password and a wrong password", async () => {
+    const { email } = await loggedIn(t);
+    const dup = await inject({ method: "POST", url: "/api/accounts", payload: { email, password: "12345678" } });
+    expect(dup.json().message).toBe("Error with account: user already exists.");
+    expect((await inject({ method: "POST", url: "/api/accounts", payload: { email: uniqueEmail(), password: "short" } })).statusCode).toBe(400);
+    const wrong = await inject({ method: "POST", url: "/api/login", payload: { email, password: "nope-nope" } });
+    expect(wrong.statusCode).toBe(401);
+  });
+
+  it("resends the verification link", async () => {
+    const email = uniqueEmail();
+    await inject({ method: "POST", url: "/api/accounts", payload: { email, password: "12345678" } });
+    const count = t.mailer.sent.length;
+    const res = await inject({ method: "POST", url: "/api/resent-verification", payload: { email, password: "12345678" } });
+    expect(res.statusCode).toBe(200);
+    expect(t.mailer.sent).toHaveLength(count + 1);
+  });
+
+  it("resets the password with the emailed link and ends existing logins", async () => {
+    const { email, cookie } = await loggedIn(t);
+    expect((await inject({ method: "POST", url: "/api/reset-request", payload: { email } })).statusCode).toBe(200);
+    expect(t.mailer.sent.at(-1)!.subject).toBe("M-Tool Password Reset");
+    const [id, token] = idAndToken(lastLink());
+    const reset = await inject({ method: "PUT", url: "/api/accounts/reset-password", payload: { id, token, password: "new-password" } });
+    expect(reset.statusCode).toBe(200);
+    expect((await inject({ method: "GET", url: "/api/me", headers: { cookie } })).statusCode).toBe(401);
+    expect((await inject({ method: "POST", url: "/api/login", payload: { email, password: "new-password" } })).statusCode).toBe(200);
+    expect((await inject({ method: "POST", url: "/api/reset-request", payload: { email: uniqueEmail() } })).statusCode).toBe(400);
+  });
+
+  it("logs out and cancels the account", async () => {
+    const a = await loggedIn(t);
+    await inject({ method: "POST", url: "/api/logout", headers: { cookie: a.cookie } });
+    expect((await inject({ method: "GET", url: "/api/me", headers: { cookie: a.cookie } })).statusCode).toBe(401);
+
+    const b = await loggedIn(t);
+    expect((await inject({ method: "DELETE", url: "/api/accounts/me", headers: { cookie: b.cookie } })).statusCode).toBe(200);
+    expect((await inject({ method: "POST", url: "/api/login", payload: { email: b.email, password: b.password } })).statusCode).toBe(401);
+  });
+});

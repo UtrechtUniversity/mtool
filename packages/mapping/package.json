@@ -1,0 +1,18 @@
+{
+  "name": "@mtool/mapping",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./geometry": "./src/geometry.ts",
+    "./practice": "./src/practice.ts",
+    "./svg": "./src/mapping-svg.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@mtool/schemas": "workspace:^",
+    "fabric": "^7.4.0"
+  }
+}

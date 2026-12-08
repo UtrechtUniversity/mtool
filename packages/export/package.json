@@ -1,0 +1,16 @@
+{
+  "name": "@mtool/export",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@mtool/mapping": "workspace:^",
+    "@mtool/schemas": "workspace:^",
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}

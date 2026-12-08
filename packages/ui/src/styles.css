@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Tailwind skips node_modules, so the apps would otherwise miss the classes used in these components. */
+@source "./components";
+
+/*
+ * Colours follow Bulma 0.9.4 as used by the reference version (buttons .is-primary and .is-info,
+ * errors .is-danger, messages .is-success). Apps may override tokens after importing this file.
+ */
+:root {
+  --radius: 6px;
+  --background: #ffffff;
+  --foreground: #4a4a4a;
+  --heading: #363636;
+  --card: #ffffff;
+  --card-foreground: #4a4a4a;
+  --popover: #ffffff;
+  --popover-foreground: #4a4a4a;
+  --primary: #00d1b2;
+  --primary-foreground: #ffffff;
+  --info: #3e8ed0;
+  --info-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #363636;
+  --muted: #f5f5f5;
+  --muted-foreground: #7a7a7a;
+  --accent: #f5f5f5;
+  --accent-foreground: #363636;
+  --destructive: #f14668;
+  --success: #48c78e;
+  --success-foreground: #ffffff;
+  --warning: #ffe08a;
+  --warning-foreground: rgb(0 0 0 / 0.7);
+  --link: #485fc7;
+  --border: #dbdbdb;
+  --input: #dbdbdb;
+  --ring: #485fc7;
+  --nav: #0a0a0a;
+  --nav-foreground: #ffffff;
+  --nav-accent: #ffcc00;
+  --font-body: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+@theme inline {
+  --font-sans: var(--font-body);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-heading: var(--heading);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-link: var(--link);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-nav: var(--nav);
+  --color-nav-foreground: var(--nav-foreground);
+  --color-nav-accent: var(--nav-accent);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-foreground;
+  }
+  a:not([data-slot]) {
+    @apply text-link hover:text-heading;
+  }
+}
+
+/* Texts from the rich text editor of Study creation, styled the same in the editor and in the participant app. */
+@layer components {
+  .rich-text h1 {
+    @apply my-2 text-3xl font-bold;
+  }
+  .rich-text h2 {
+    @apply my-2 text-2xl font-bold;
+  }
+  .rich-text p:empty {
+    min-height: 1lh;
+  }
+  /* Block, not inline-block: centred by their own width, a numbered and a bulleted list started at different places. */
+  .rich-text ul,
+  .rich-text ol {
+    @apply pl-6 text-left;
+  }
+  .rich-text ul {
+    @apply list-disc;
+  }
+  .rich-text ol {
+    @apply list-decimal;
+  }
+  .rich-text a {
+    @apply underline;
+  }
+}
+
+/* Without motion when the user asks for it; a menu or dialog then also closes at once instead of after its animation. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

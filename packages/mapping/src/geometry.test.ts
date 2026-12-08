@@ -1,0 +1,418 @@
+import { describe, expect, it } from "vitest";
+import {
+  arrowButtonsAbove,
+  arrowButtonShape,
+  arrowLabel,
+  arrowName,
+  arrowOutline,
+  arrowSettings,
+  canvasSettings,
+  clampView,
+  connectionGeometry,
+  factorPositions,
+  factorSettings,
+  freeSpot,
+  fromView,
+  mappingButtonPlaces,
+  NO_ZOOM,
+  outsideMappingArea,
+  relativeToMappingArea,
+  rightPanelLayout,
+  rotateAround,
+  toView,
+  underZoomButtons,
+  usedArrows,
+  ZOOM_MAX,
+  zoomAt,
+  zoomButtonPlaces,
+} from "./geometry.ts";
+import { fixedIconName, practiceSolutionCorrect } from "./practice.ts";
+
+const none = { usePositiveArrows: false, useNegativeArrows: false, useDoubleHeadedArrows: false, useWeightedArrows: true };
+
+describe("arrows", () => {
+  it("offers the arrows of the study's settings", () => {
+    expect(usedArrows("mapping1", none)).toEqual([3, 2, 1]);
+    expect(usedArrows("mapping1", { ...none, usePositiveArrows: true, useNegativeArrows: true })).toEqual([3, 2, 1, -1, -2, -3]);
+    expect(usedArrows("mapping1", { ...none, usePositiveArrows: true, useDoubleHeadedArrows: true })).toEqual([3, 2, 1, 0]);
+    expect(usedArrows("practiceMapping", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true })).toEqual([3, 2, 1]);
+  });
+
+  it("offers only strength 1 without weighted arrows, except in the Practice task", () => {
+    const unweighted = { ...none, useWeightedArrows: false };
+    expect(usedArrows("mapping1", unweighted)).toEqual([1]);
+    expect(usedArrows("mapping1", { ...unweighted, usePositiveArrows: true, useNegativeArrows: true })).toEqual([1, -1]);
+    expect(usedArrows("mapping2", { ...unweighted, usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true })).toEqual([1, 0, -1]);
+    expect(usedArrows("practiceMapping", unweighted)).toEqual([3, 2, 1]);
+  });
+
+  it("labels arrows only when positive and negative arrows are offered", () => {
+    expect(arrowLabel(3, [3, 2, 1])).toBe("");
+    expect(arrowLabel(3, [3, 2, 1, 0])).toBe("");
+    expect(arrowLabel(2, [3, 2, 1, -1, -2, -3])).toBe("++");
+    expect(arrowLabel(-3, [3, 2, 1, 0, -1, -2, -3])).toBe("---");
+    expect(arrowLabel(0, [3, 2, 1, 0, -1, -2, -3])).toBe("");
+    expect(arrowLabel(1, [1, -1])).toBe("+");
+    expect(arrowLabel(-1, [1, 0, -1])).toBe("-");
+  });
+
+  it("names an arrow button with its strength only when the participant can choose one (#244)", () => {
+    expect(arrowName(2, [3, 2, 1, -1, -2, -3])).toBe("Positive arrow, strength 2");
+    expect(arrowName(-3, [3, 2, 1, 0, -1, -2, -3])).toBe("Negative arrow, strength 3");
+    expect(arrowName(1, [1, -1])).toBe("Positive arrow");
+    expect(arrowName(-1, [1, 0, -1])).toBe("Negative arrow");
+    expect(arrowName(0, [1, 0, -1])).toBe("Double-headed arrow");
+  });
+
+  it("starts an arrow at the edge of the icon and points at the other", () => {
+    const half = { x: 10, y: 10 };
+    const g = connectionGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, half, half, 5, 10);
+    expect(g.start).toEqual({ x: 15, y: 0 });
+    expect(g.length).toBe(70);
+    expect(g.angle).toBe(0);
+    expect(connectionGeometry({ x: 0, y: 0 }, { x: 0, y: 100 }, half, half, 5, 10).angle).toBe(90);
+  });
+
+  it("ends a diagonal arrow at the edge of a square image, not inside it", () => {
+    const half = { x: 10, y: 10 };
+    const g = connectionGeometry({ x: 0, y: 0 }, { x: 100, y: 100 }, half, half, 5, 10);
+    const end = { x: g.start.x + g.length * Math.SQRT1_2, y: g.start.y + g.length * Math.SQRT1_2 };
+    expect(g.start.x).toBeCloseTo(10 + 5 * Math.SQRT1_2);
+    expect(end.x).toBeCloseTo(90 - 5 * Math.SQRT1_2);
+    expect(end.y).toBeCloseTo(90 - 5 * Math.SQRT1_2);
+  });
+
+  it("follows the edge of an image that is not square", () => {
+    const g = connectionGeometry({ x: 0, y: 0 }, { x: 0, y: 100 }, { x: 10, y: 4 }, { x: 10, y: 4 }, 5, 10);
+    expect(g.start).toEqual({ x: 0, y: 9 });
+    expect(g.length).toBe(82);
+  });
+
+  it("centres a short arrow between icons that are too close for the margins", () => {
+    const half = { x: 10, y: 10 };
+    const g = connectionGeometry({ x: 0, y: 0 }, { x: 34, y: 0 }, half, half, 5, 10);
+    expect(g.start).toEqual({ x: 12, y: 0 });
+    expect(g.length).toBe(10);
+    expect(g.start.x + g.length).toBeLessThanOrEqual(24);
+  });
+
+  it("rotates around a point", () => {
+    const p = rotateAround({ x: 10, y: 0 }, { x: 0, y: 0 }, 90);
+    expect(p.x).toBeCloseTo(0);
+    expect(p.y).toBeCloseTo(10);
+  });
+});
+
+describe("layout", () => {
+  it("places icons three per row in the left panel", () => {
+    expect(factorPositions(100, 300, 4, 3)).toEqual([
+      { x: 50, y: 150 },
+      { x: 150, y: 150 },
+      { x: 250, y: 150 },
+      { x: 50, y: 250 },
+    ]);
+  });
+
+  it("keeps a row free for the new concept box above the icons", () => {
+    const cs = canvasSettings(1280, 720);
+    const without = factorSettings(cs, "mapping1", 16);
+    const fs = factorSettings(cs, "mapping1", 16, true);
+    expect(without.newConceptBox).toBeNull();
+    expect(fs.lineHeight).toBe(720 / 9);
+    expect(fs.newConceptBox).toEqual({ x: 0, y: fs.lineHeight, w: cs.leftSideWidth, h: fs.lineHeight });
+    expect(fs.initialFactorPositions[0]!.y).toBe(fs.lineHeight * 2.5);
+    expect(fs.initialFactorPositions[0]!.y - fs.iconSize / 2).toBeGreaterThanOrEqual(fs.newConceptBox!.y + fs.newConceptBox!.h);
+  });
+
+  it("puts a new concept at a free place in the drawing area, starting at its centre", () => {
+    const cs = canvasSettings(1280, 720);
+    const center = { x: cs.mappingCenterX, y: cs.h / 2 };
+    expect(freeSpot(cs, 80, 80, [])).toEqual(center);
+    const taken = [center, { x: 300, y: 50 }];
+    const p = freeSpot(cs, 80, 80, taken);
+    for (const t of taken) expect(Math.hypot(p.x - t.x, p.y - t.y)).toBeGreaterThanOrEqual(80);
+    expect(Math.hypot(p.x - center.x, p.y - center.y)).toBeLessThanOrEqual(120);
+    expect(outsideMappingArea(cs, 80, p)).toBe(false);
+    expect(p.x - 40).toBeGreaterThan(cs.leftSideWidth);
+  });
+
+  it("keeps icons between the panels", () => {
+    const cs = canvasSettings(1800, 900);
+    expect(outsideMappingArea(cs, 50, { x: 100, y: 400 })).toBe(true);
+    expect(outsideMappingArea(cs, 50, { x: 900, y: 400 })).toBe(false);
+    expect(outsideMappingArea(cs, 50, { x: 900, y: 890 })).toBe(true);
+  });
+
+  it("places the fixed icon at seven distinct positions in the drawing area", () => {
+    const cs = canvasSettings(1280, 720);
+    const fs = factorSettings(cs, "mapping1", 16);
+    const points = Object.values(fs.fixedFactorPositions);
+    expect(points).toHaveLength(7);
+    expect(new Set(points.map((p) => `${p.x},${p.y}`)).size).toBe(7);
+    for (const p of points) expect(outsideMappingArea(cs, fs.iconSize, p)).toBe(false);
+    expect(fs.fixedFactorPositions["top-left"].y).toBeLessThan(fs.fixedFactorPositions["left-center"].y);
+    expect(fs.fixedFactorPositions["bottom-right"].y).toBeGreaterThan(fs.fixedFactorPositions["right-center"].y);
+    expect(fs.fixedFactorPositions["right-center"]).toEqual({ x: fs.xFixedFactor.right, y: cs.h / 2 });
+  });
+
+  it("gives a position relative to the drawing area, whatever the window size", () => {
+    for (const [w, h] of [[1280, 720], [1920, 1080]]) {
+      const cs = canvasSettings(w!, h!);
+      expect(relativeToMappingArea(cs, { x: cs.mappingCenterX, y: cs.h / 4 })).toEqual({ x: 0.5, y: 0.25 });
+      expect(relativeToMappingArea(cs, { x: cs.leftSideWidth, y: 0 })).toEqual({ x: 0, y: 0 });
+    }
+  });
+
+  it("puts the text buttons, replay and question, sound and the bin, a border and the arrow buttons from the top of the right panel (#205, #230)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      const left = cs.w - cs.rightSideWidth;
+      for (const textButtons of [0, 1, 2]) {
+        const panel = rightPanelLayout(cs, textButtons);
+        const buttons = mappingButtonPlaces(cs, true, textButtons);
+        expect(panel.reminder).toBeNull();
+        // Replay and question side by side, symmetric around the middle of the panel.
+        expect(buttons.replay!.at.y).toBe(buttons.question!.at.y);
+        expect(buttons.replay!.at.x - left).toBeCloseTo(cs.w - buttons.question!.at.x);
+        // From the top (#230): the text buttons, replay and question, the bin, the border, the arrows.
+        const rowTop = buttons.replay!.at.y - buttons.replay!.size / 2;
+        let bottom = 0;
+        for (const t of panel.text) {
+          expect(t.left - left).toBeCloseTo(cs.w - (t.left + t.width));
+          expect(t.top).toBeGreaterThan(bottom);
+          bottom = t.top + t.height;
+        }
+        expect(bottom).toBeLessThan(rowTop);
+        // Without a text button, replay and question are at the top.
+        if (textButtons === 0) expect(rowTop).toBeLessThan(cs.buttonSize / 2);
+        for (const b of [buttons.replay!, buttons.question!]) expect(b.at.x - b.size / 2).toBeGreaterThan(left);
+        // Two rows of two, all the same size in the same columns: sound (#30) below replay, the bin below question.
+        for (const b of [buttons.replay!, buttons.question!, buttons.bin!]) expect(b.size).toBe(panel.iconSize);
+        expect(panel.sound.x).toBe(buttons.replay!.at.x);
+        expect(buttons.bin!.at.x).toBe(buttons.question!.at.x);
+        expect(panel.sound.y).toBe(buttons.bin!.at.y);
+        expect(panel.sound.y - panel.iconSize / 2).toBeGreaterThan(buttons.replay!.at.y + buttons.replay!.size / 2);
+        expect(buttons.bin!.at.y + buttons.bin!.size / 2).toBeLessThan(panel.divider.top);
+        expect(panel.divider.top).toBeLessThan(panel.arrowsTop);
+        expect(panel.divider.left - left).toBeCloseTo(cs.w - (panel.divider.left + panel.divider.width));
+        const as = arrowSettings(cs, "mapping1", all, false, textButtons);
+        as.used.forEach((weight, i) => {
+          // The drawn arrow, not only its slot, is centred in the panel.
+          const { start, length } = arrowButtonShape(as, weight, as.positions[i]!);
+          const xs = arrowOutline(start, length, as.headSize, as.lineWidth[weight]!, weight, 1).map((p) => p.x);
+          expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(cs.centerRightSide);
+        });
+        expect(as.positions[0]!.y - as.headSize / 2).toBeGreaterThan(panel.arrowsTop);
+        expect(as.positions.at(-1)!.y).toBeLessThan(buttons.next!.at.y - cs.buttonSize / 2);
+      }
+    }
+  });
+
+  it("with a Task reminder puts replay and the reminder, question and sound, and the bin in rows of two, all the same size (#243)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600], [1280, 600], [1920, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      const left = cs.w - cs.rightSideWidth;
+      for (const textButtons of [0, 1]) {
+        const panel = rightPanelLayout(cs, textButtons, true);
+        const without = rightPanelLayout(cs, textButtons);
+        const buttons = mappingButtonPlaces(cs, true, textButtons, true);
+        const reminder = panel.reminder!;
+        const rowGap = panel.iconSize + cs.buttonSize / 8;
+        // Row 1: replay and the reminder, where question is without a reminder, so the reminder is the same size as replay.
+        expect(reminder).toEqual(without.question);
+        expect(buttons.replay!.at).toEqual(without.replay);
+        expect(reminder.x - left).toBeCloseTo(cs.w - buttons.replay!.at.x);
+        for (const b of [buttons.replay!, buttons.question!, buttons.bin!]) expect(b.size).toBe(panel.iconSize);
+        // Row 2: question and sound; row 3: the bin in the left column.
+        expect(buttons.question!.at.x).toBe(buttons.replay!.at.x);
+        expect(buttons.question!.at.y).toBeCloseTo(buttons.replay!.at.y + rowGap);
+        expect(panel.sound).toEqual({ x: reminder.x, y: buttons.question!.at.y });
+        expect(buttons.bin!.at.x).toBe(buttons.replay!.at.x);
+        expect(buttons.bin!.at.y).toBeCloseTo(buttons.question!.at.y + rowGap);
+        // Nothing overlaps: rows are apart, and the bin is above the border.
+        expect(buttons.question!.at.y - panel.iconSize / 2).toBeGreaterThan(buttons.replay!.at.y + panel.iconSize / 2);
+        expect(buttons.bin!.at.y - panel.iconSize / 2).toBeGreaterThan(buttons.question!.at.y + panel.iconSize / 2);
+        expect(buttons.bin!.at.y + panel.iconSize / 2).toBeLessThan(panel.divider.top);
+        expect(panel.divider.top).toBeLessThan(panel.arrowsTop);
+        // The arrows start below the border and end above Next, also in a short window.
+        const as = arrowSettings(cs, "mapping1", all, false, textButtons, true);
+        const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize);
+        expect(as.positions[0]!.y - above).toBeGreaterThanOrEqual(panel.divider.top + 1);
+        expect(as.positions.at(-1)!.y + as.headSize / 2).toBeLessThanOrEqual(cs.h - cs.buttonSize);
+        const k = as.buttonScale;
+        for (let i = 1; i < as.positions.length; i++) expect(as.positions[i]!.y - above * k).toBeGreaterThan(as.positions[i - 1]!.y + (as.headSize * k) / 2);
+        expect(as.buttonHeight).toBeGreaterThanOrEqual(as.headSize);
+      }
+    }
+  });
+
+  it("keeps the first arrow button and its label below the border, also in a short, wide window (#230)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    const positive = { ...all, useNegativeArrows: false };
+    for (const [w, h] of [[1920, 600], [1280, 600], [1024, 600], [1280, 720], [1920, 1080]]) {
+      const cs = canvasSettings(w!, h!);
+      for (const textButtons of [0, 1]) {
+        for (const flags of [all, positive]) {
+          const panel = rightPanelLayout(cs, textButtons);
+          const as = arrowSettings(cs, "mapping1", flags, false, textButtons);
+          const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize);
+          // With positive and negative arrows the "+++" label reaches above the arrow head.
+          if (flags === all) expect(above).toBeGreaterThan(as.headSize / 2);
+          expect(as.positions[0]!.y - above).toBeGreaterThanOrEqual(panel.divider.top + 1);
+          expect(as.positions.at(-1)!.y + as.headSize / 2).toBeLessThanOrEqual(cs.h - cs.buttonSize);
+        }
+      }
+    }
+  });
+
+  it("draws the arrow buttons smaller in a very short window, so no label reaches into the arrow above it (#232)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    for (const [w, h] of [[1920, 600], [1280, 600], [1024, 600], [1280, 720], [1920, 1080], [1024, 768]]) {
+      const cs = canvasSettings(w!, h!);
+      for (const textButtons of [0, 1]) {
+        const as = arrowSettings(cs, "mapping1", all, false, textButtons);
+        const k = as.buttonScale;
+        const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize) * k;
+        for (let i = 1; i < as.positions.length; i++) {
+          const headBelow = as.positions[i - 1]!.y + (as.headSize * k) / 2;
+          expect(as.positions[i]!.y - above).toBeGreaterThan(headBelow);
+        }
+        // Windows of a usual height keep the full size.
+        if (h! >= 720) expect(k).toBe(1);
+      }
+    }
+    expect(arrowSettings(canvasSettings(1920, 600), "mapping1", all, false, 1).buttonScale).toBeLessThan(1);
+  });
+
+  it("keeps the clickable areas of the arrow buttons apart in a short, wide window (#205)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    for (const [w, h] of [[1920, 600], [1280, 600], [1280, 720], [1920, 1080]]) {
+      const cs = canvasSettings(w!, h!);
+      const as = arrowSettings(cs, "mapping1", all, false, 1);
+      expect(as.positions).toHaveLength(7);
+      for (let i = 1; i < as.positions.length; i++) expect(as.positions[i]!.y - as.positions[i - 1]!.y).toBeGreaterThanOrEqual(as.buttonHeight - 1e-9);
+      expect(as.buttonHeight).toBeGreaterThanOrEqual(as.headSize);
+    }
+  });
+});
+
+describe("zoom", () => {
+  const cs = canvasSettings(1280, 720);
+  const center = { x: cs.mappingCenterX, y: cs.h / 2 };
+
+  it("shows the drawing area unchanged at 100%", () => {
+    expect(toView(cs, NO_ZOOM, { x: 400, y: 300 })).toEqual({ x: 400, y: 300 });
+    expect(fromView(cs, NO_ZOOM, { x: 400, y: 300 })).toEqual({ x: 400, y: 300 });
+  });
+
+  it("zooms around the centre of the drawing area and finds the zoomed point back", () => {
+    const v = { zoom: 2, x: 30, y: -20 };
+    const p = { x: center.x + 50, y: center.y - 40 };
+    expect(toView(cs, v, p)).toEqual({ x: center.x + 130, y: center.y - 100 });
+    const back = fromView(cs, v, toView(cs, v, p));
+    expect(back.x).toBeCloseTo(p.x, 9);
+    expect(back.y).toBeCloseTo(p.y, 9);
+  });
+
+  it("keeps the zoom between 100% and the maximum", () => {
+    expect(clampView(cs, { zoom: 0.5, x: 0, y: 0 }).zoom).toBe(1);
+    expect(clampView(cs, { zoom: 10, x: 0, y: 0 }).zoom).toBe(ZOOM_MAX);
+  });
+
+  it("moves the zoomed area no further than it still fills the space between the panels", () => {
+    const unzoomed = clampView(cs, { zoom: 1, x: 100, y: -100 });
+    expect([unzoomed.zoom, unzoomed.x, unzoomed.y]).toEqual([1, 0, -0]);
+    const v = clampView(cs, { zoom: 2, x: 10_000, y: -10_000 });
+    expect(v).toEqual({ zoom: 2, x: cs.availableWidth / 2, y: -cs.h / 2 });
+    const corner = toView(cs, v, { x: cs.leftSideWidth, y: cs.h });
+    expect(corner.x).toBeCloseTo(cs.leftSideWidth, 9);
+    expect(corner.y).toBeCloseTo(cs.h, 9);
+  });
+
+  it("keeps the point under a pinch or the mouse in place", () => {
+    const at = { x: center.x + 100, y: center.y + 50 };
+    const v = zoomAt(cs, NO_ZOOM, 1.5, at);
+    expect(v.zoom).toBe(1.5);
+    expect(toView(cs, v, at).x).toBeCloseTo(at.x, 9);
+    expect(toView(cs, v, at).y).toBeCloseTo(at.y, 9);
+    expect(zoomAt(cs, v, 1, at)).toEqual(NO_ZOOM);
+  });
+
+  it("puts the zoom buttons in the bottom right corner of the drawing area, clear of the panel and a fixed icon there (#242)", () => {
+    for (const [w, h] of [
+      [1280, 720],
+      [800, 500],
+      [768, 1024],
+    ] as const) {
+      const c = canvasSettings(w, h);
+      for (const nIcons of [3, 15, 30, 45, 60, 90]) {
+        const fs = factorSettings(c, "mapping1", nIcons);
+        const places = Object.values(zoomButtonPlaces(c, fs.iconSize));
+        const fixed = fs.fixedFactorPositions["bottom-right"];
+        for (const { size, at } of places) {
+          expect(at.x - size / 2).toBeGreaterThan(c.leftSideWidth);
+          expect(at.x + size / 2).toBeLessThan(c.w - c.rightSideWidth);
+          expect(at.y + size / 2).toBeLessThan(c.h);
+          const apart = at.x + size / 2 < fixed.x - fs.iconSize / 2 || at.y - size / 2 > fixed.y + fs.iconSize / 2;
+          expect(apart, `${w}x${h}, ${nIcons} icons`).toBe(true);
+        }
+        for (let i = 1; i < places.length; i++) expect(places[i]!.at.x - places[i - 1]!.at.x).toBeGreaterThan(places[i]!.size);
+      }
+    }
+  });
+
+  it("refuses an icon that would show under the zoom buttons, at the zoom and place of the drawing area (#242)", () => {
+    const c = canvasSettings(1280, 720);
+    const iconSize = factorSettings(c, "mapping1", 3).iconSize;
+    const { reset } = zoomButtonPlaces(c, iconSize);
+    const under = { x: reset.at.x, y: reset.at.y - reset.size / 2 - iconSize / 4 };
+    expect(underZoomButtons(c, iconSize, NO_ZOOM, under)).toBe(true);
+    expect(underZoomButtons(c, iconSize, NO_ZOOM, { x: under.x, y: under.y - iconSize })).toBe(false);
+    expect(underZoomButtons(c, iconSize, NO_ZOOM, { x: c.mappingCenterX, y: c.h / 2 })).toBe(false);
+    // Zoomed in and moved up, a point higher up in the drawing area shows under the buttons.
+    const v = clampView(c, { zoom: 2, x: 0, y: -c.h / 2 });
+    expect(underZoomButtons(c, iconSize, v, fromView(c, v, under))).toBe(true);
+  });
+});
+
+describe("practice", () => {
+  it("only accepts exactly the solution", () => {
+    const solution: [string, string, number][] = [
+      ["sleep", "smile", 1],
+      ["money", "smile", 2],
+      ["work", "money", 2],
+      ["food", "smile", 3],
+    ];
+    expect(practiceSolutionCorrect(solution)).toBe(true);
+    expect(practiceSolutionCorrect(solution.slice(1))).toBe(false);
+    expect(practiceSolutionCorrect([...solution, ["friends", "smile", 1]])).toBe(false);
+    expect(practiceSolutionCorrect([["smile", "food", 3], ...solution.slice(1)])).toBe(false);
+    expect(practiceSolutionCorrect([...solution.slice(0, 3), ["food", "smile", 2]])).toBe(false);
+  });
+
+  it("checks an own solution the same way", () => {
+    const own: [string, string, number][] = [
+      ["fish", "boat", -2],
+      ["boat", "net", 0],
+    ];
+    expect(practiceSolutionCorrect([...own].reverse(), own)).toBe(true);
+    expect(practiceSolutionCorrect(own)).toBe(false);
+    expect(practiceSolutionCorrect([own[0]!], own)).toBe(false);
+    expect(practiceSolutionCorrect([own[0]!, ["net", "boat", 0]], own)).toBe(true);
+    expect(practiceSolutionCorrect([["boat", "fish", -2], own[1]!], own)).toBe(false);
+    expect(practiceSolutionCorrect([["fish", "boat", -1], own[1]!], own)).toBe(false);
+  });
+
+  it("gives an own Practice task the arrows of the study", () => {
+    const flags = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: false };
+    expect(usedArrows("practiceMapping", flags)).toEqual([3, 2, 1]);
+    expect(usedArrows("practiceMapping", flags, true)).toEqual([1, 0, -1]);
+  });
+
+  it("names a fixed icon after its file", () => {
+    expect(fixedIconName("/participant/images/Y.png")).toBe("Y");
+    expect(fixedIconName("/api/files/abc/fish%20stock.png")).toBe("fish stock");
+  });
+});

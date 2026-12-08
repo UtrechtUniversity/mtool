@@ -1,0 +1,15 @@
+# Local PostgreSQL for the rebuild: docker compose -f compose.dev.yml up -d
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: mtool
+      POSTGRES_PASSWORD: mtool
+      POSTGRES_DB: mtool
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
