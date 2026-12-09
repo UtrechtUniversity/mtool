@@ -13,7 +13,7 @@ const env = z.object({
   MAX_FILE_SIZE_MB: z.coerce.number().positive().default(100),
   // smtp(s)://user:pass@host:port; without it emails are only logged.
   SMTP_URL: z.string().optional(),
-  MAIL_FROM: z.string().default("M-Tool <no-reply@m-tool.org>"),
+  MAIL_FROM: z.string().default("M-Tool <m-tool@uu.nl>"),
   COOKIE_SECURE: z.stringbool().default(false),
   // Exposes sent emails on GET /api/dev/mails, for the e2e tests. Never set in production.
   DEV_MAILBOX: z.stringbool().default(false),

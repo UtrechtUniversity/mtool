@@ -3,6 +3,11 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: geo-prd-mtool
+# Required by the cluster's check-labels policy on workloads and their pods.
+labels:
+  - pairs:
+      environment: prd
+    includeTemplates: true
 resources:
   - ../../base
   - imagestreams.yaml
@@ -15,6 +20,16 @@ images:
   - name: ghcr.io/utrechtuniversity/mtool-participant
     newTag: prd
 patches:
+  # The pods and jobs of the database are created by the operator, not from a template.
+  - target:
+      kind: Cluster
+      name: mtool-db
+    patch: |-
+      - op: add
+        path: /spec/inheritedMetadata
+        value:
+          labels:
+            environment: prd
   # A standby, so prd keeps its database when a node fails.
   - target:
       kind: Cluster
