@@ -87,6 +87,9 @@ jobs:
     env:
       # In a container job the service is reached by its name, not on localhost.
       DATABASE_URL: postgres://mtool:mtool@postgres:5432/mtool
+      # localhost resolves to ::1 first in the container, where servers then listen, while a client finds only
+      # 127.0.0.1 without an IPv6 network: the build's prerender failed with ECONNREFUSED 127.0.0.1.
+      NODE_OPTIONS: --dns-result-order=ipv4first
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
