@@ -52,6 +52,8 @@ The API listens on 3000, the frontends (nginx-unprivileged) on 8080. All images 
 
 There is one overlay per project in `deploy/openshift/overlays/`, and each one sets the namespace and the route hosts, under the cluster's wildcard domain `*.apps.cl01.cp.its.uu.nl`: acc on `mtool-admin-acc` and `mtool-acc`, prd on `mtool-admin` and `mtool`. `acc` (`geo-acc-mtool`) runs `:main` and `prd` (`geo-prd-mtool`) runs `:prd`. Both check their tag periodically through ImageStreams (about every 15 minutes) and roll out automatically, so a merge to `main` deploys to acc.
 
+prd is also on `admin.m-tool.org` and `app.m-tool.org`, through the UU load balancer: `oc apply -k deploy/openshift/overlays/prd/m-tool-org` (both hosts as CNAME to `vpx-cl01.cp.its.uu.nl`; `APP_BASE_URL` and `PARTICIPANT_BASE_URL` in `mtool-api` set to them).
+
 To promote to prd, publish a GitHub release (Releases → Draft a new release) with a new tag on a commit of `main` whose CI passed. The release workflow tags that commit's images with the release tag and `:prd`, without rebuilding them, and geo-prd-mtool rolls out. Pre-releases are not promoted. To roll back, re-run the Release workflow of an earlier release. Migrations only go forward: roll back only to a release with the same migrations, otherwise fix forward with a new release.
 
 ```bash
