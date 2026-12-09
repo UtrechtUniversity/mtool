@@ -1,7 +1,7 @@
 # Puts prd on m-tool.org through the UU load balancer (NetScaler), in place of the old app's Ingress:
 #   oc apply -k deploy/openshift/overlays/prd/m-tool-org
 # Separate from the prd overlay, so the switch happens only once the new prd works on its apps.cl01 hosts.
-# DNS: admin.m-tool.org and app.m-tool.org as CNAME to vpx-cl01.cp.its.uu.nl.
+# DNS: app.m-tool.org (admin) and study.m-tool.org (participants) as CNAME to vpx-cl01.cp.its.uu.nl.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: geo-prd-mtool

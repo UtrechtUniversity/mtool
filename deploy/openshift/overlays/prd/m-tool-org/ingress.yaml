@@ -14,11 +14,11 @@ spec:
   ingressClassName: nsic-vpx
   tls:
     - hosts:
-        - admin.m-tool.org
         - app.m-tool.org
+        - study.m-tool.org
       secretName: mtool-public-tls
   rules:
-    - host: admin.m-tool.org
+    - host: app.m-tool.org
       http:
         paths:
           - path: /api
@@ -35,7 +35,7 @@ spec:
                 name: mtool-admin
                 port:
                   name: http
-    - host: app.m-tool.org
+    - host: study.m-tool.org
       http:
         paths:
           - path: /api
