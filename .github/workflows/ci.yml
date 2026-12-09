@@ -48,28 +48,8 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm test
 
-  playwright:
-    # The version of the Playwright container below, so it always matches @playwright/test in the lockfile.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          sparse-checkout: pnpm-lock.yaml
-          sparse-checkout-cone-mode: false
-      - id: version
-        run: echo "version=$(grep -m1 -oP "'@playwright/test@\K[0-9.]+" pnpm-lock.yaml)" >> "$GITHUB_OUTPUT"
-
   e2e:
-    needs: playwright
     runs-on: ubuntu-latest
-    # The browsers and their system packages come with the container: installing them took up to half an hour.
-    # User 1001 is the runner's, which owns the workspace; Firefox refuses to run as root with another user's HOME.
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.playwright.outputs.version }}-noble
-      options: --user 1001
     # The tests are split over parallel jobs: a runner has 2 cores, so Playwright runs one worker each.
     strategy:
       fail-fast: false
@@ -83,13 +63,8 @@ jobs:
           POSTGRES_USER: mtool
           POSTGRES_PASSWORD: mtool
           POSTGRES_DB: mtool
+        ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
-    env:
-      # In a container job the service is reached by its name, not on localhost.
-      DATABASE_URL: postgres://mtool:mtool@postgres:5432/mtool
-      # localhost resolves to ::1 first in the container, where servers then listen, while a client finds only
-      # 127.0.0.1 without an IPv6 network: the build's prerender failed with ECONNREFUSED 127.0.0.1.
-      NODE_OPTIONS: --dns-result-order=ipv4first
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -98,6 +73,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm db:migrate
       - run: pnpm build
       - run: pnpm e2e --shard=${{ matrix.shard }}/4
