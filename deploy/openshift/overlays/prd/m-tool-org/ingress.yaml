@@ -1,0 +1,54 @@
+# Same name and certificate secret as the old app's Ingress, so applying this replaces it in place.
+# Same layout as the Routes: admin and API share a host, the participant app has its own host with /api as well.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mtool-ingress
+  annotations:
+    # Let's Encrypt, as for the old app; UU's harica issuer is for uu.nl domains.
+    cert-manager.io/cluster-issuer: letsencrypt-vpx
+    ingress.citrix.com/insecure-termination: redirect
+    # Needed with the redirect above, for the HTTP-01 challenge.
+    acme.cert-manager.io/http01-edit-in-place: "true"
+spec:
+  ingressClassName: nsic-vpx
+  tls:
+    - hosts:
+        - app.m-tool.org
+        - study.m-tool.org
+      secretName: mtool-public-tls
+  rules:
+    - host: app.m-tool.org
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: mtool-api
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mtool-admin
+                port:
+                  name: http
+    - host: study.m-tool.org
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: mtool-api
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mtool-participant
+                port:
+                  name: http

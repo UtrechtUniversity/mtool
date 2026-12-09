@@ -30,6 +30,14 @@ patches:
         value:
           labels:
             environment: prd
+  # The UU load balancer of the m-tool.org Ingress (m-tool-org/) reaches the Services through node ports.
+  - target:
+      kind: Service
+      name: mtool-(api|admin|participant)
+    patch: |-
+      - op: add
+        path: /spec/type
+        value: NodePort
   # A standby, so prd keeps its database when a node fails.
   - target:
       kind: Cluster
