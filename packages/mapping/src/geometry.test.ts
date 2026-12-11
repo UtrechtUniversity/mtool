@@ -216,29 +216,22 @@ describe("layout", () => {
     }
   });
 
-  it("puts the text buttons, replay and question, sound and the bin, a border and the arrow buttons from the top of the right panel (#205, #230)", () => {
+  it("puts replay and question, sound and the bin, a border and the arrow buttons from the top of the right panel (#205, #230)", () => {
     const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
     for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600]]) {
       const cs = canvasSettings(w!, h!);
       const left = cs.w - cs.rightSideWidth;
-      for (const textButtons of [0, 1, 2]) {
-        const panel = rightPanelLayout(cs, textButtons);
-        const buttons = mappingButtonPlaces(cs, true, textButtons);
+      {
+        const panel = rightPanelLayout(cs);
+        const buttons = mappingButtonPlaces(cs, true);
         expect(panel.reminder).toBeNull();
         // Replay and question side by side, symmetric around the middle of the panel.
         expect(buttons.replay!.at.y).toBe(buttons.question!.at.y);
         expect(buttons.replay!.at.x - left).toBeCloseTo(cs.w - buttons.question!.at.x);
-        // From the top (#230): the text buttons, replay and question, the bin, the border, the arrows.
+        // From the top (#230): replay and question, the bin, the border, the arrows.
         const rowTop = buttons.replay!.at.y - buttons.replay!.size / 2;
-        let bottom = 0;
-        for (const t of panel.text) {
-          expect(t.left - left).toBeCloseTo(cs.w - (t.left + t.width));
-          expect(t.top).toBeGreaterThan(bottom);
-          bottom = t.top + t.height;
-        }
-        expect(bottom).toBeLessThan(rowTop);
-        // Without a text button, replay and question are at the top.
-        if (textButtons === 0) expect(rowTop).toBeLessThan(cs.buttonSize / 2);
+        expect(rowTop).toBeGreaterThan(0);
+        expect(rowTop).toBeLessThan(cs.buttonSize / 2);
         for (const b of [buttons.replay!, buttons.question!]) expect(b.at.x - b.size / 2).toBeGreaterThan(left);
         // Two rows of two, all the same size in the same columns: sound (#30) below replay, the bin below question.
         for (const b of [buttons.replay!, buttons.question!, buttons.bin!]) expect(b.size).toBe(panel.iconSize);
@@ -249,7 +242,7 @@ describe("layout", () => {
         expect(buttons.bin!.at.y + buttons.bin!.size / 2).toBeLessThan(panel.divider.top);
         expect(panel.divider.top).toBeLessThan(panel.arrowsTop);
         expect(panel.divider.left - left).toBeCloseTo(cs.w - (panel.divider.left + panel.divider.width));
-        const as = arrowSettings(cs, "mapping1", all, false, textButtons);
+        const as = arrowSettings(cs, "mapping1", all, false);
         as.used.forEach((weight, i) => {
           // The drawn arrow, not only its slot, is centred in the panel.
           const { start, length } = arrowButtonShape(as, weight, as.positions[i]!);
@@ -262,15 +255,42 @@ describe("layout", () => {
     }
   });
 
+  it("with a FAQ puts it after question, in the same rows of two, and the arrows still fit (#29)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600], [1280, 600], [1920, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      expect(rightPanelLayout(cs).faq).toBeNull();
+      // Without a reminder the FAQ takes the place sound has otherwise, as the reminder does with question.
+      const faqOnly = rightPanelLayout(cs, false, true);
+      const none = rightPanelLayout(cs);
+      expect(faqOnly.question).toEqual(none.question);
+      expect(faqOnly.faq).toEqual(none.sound);
+      expect(faqOnly.sound).toEqual(none.bin);
+      expect(faqOnly.bin).toEqual(rightPanelLayout(cs, true).bin);
+      // With both: replay and the reminder, question and the FAQ, sound and the bin.
+      const panel = rightPanelLayout(cs, true, true);
+      const buttons = mappingButtonPlaces(cs, true, true, true);
+      expect(panel.faq).toEqual({ x: panel.reminder!.x, y: panel.question.y });
+      expect(panel.sound.x).toBe(panel.replay.x);
+      expect(buttons.bin!.at).toEqual({ x: panel.reminder!.x, y: panel.sound.y });
+      expect(panel.sound.y - panel.iconSize / 2).toBeGreaterThan(panel.question.y + panel.iconSize / 2);
+      expect(panel.bin.y + panel.iconSize / 2).toBeLessThan(panel.divider.top);
+      const as = arrowSettings(cs, "mapping1", all, false, true, true);
+      const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize);
+      expect(as.positions[0]!.y - above).toBeGreaterThanOrEqual(panel.divider.top + 1);
+      expect(as.positions.at(-1)!.y + as.headSize / 2).toBeLessThanOrEqual(cs.h - cs.buttonSize);
+    }
+  });
+
   it("with a Task reminder puts replay and the reminder, question and sound, and the bin in rows of two, all the same size (#243)", () => {
     const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
     for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600], [1280, 600], [1920, 600]]) {
       const cs = canvasSettings(w!, h!);
       const left = cs.w - cs.rightSideWidth;
-      for (const textButtons of [0, 1]) {
-        const panel = rightPanelLayout(cs, textButtons, true);
-        const without = rightPanelLayout(cs, textButtons);
-        const buttons = mappingButtonPlaces(cs, true, textButtons, true);
+      {
+        const panel = rightPanelLayout(cs, true);
+        const without = rightPanelLayout(cs);
+        const buttons = mappingButtonPlaces(cs, true, true);
         const reminder = panel.reminder!;
         const rowGap = panel.iconSize + cs.buttonSize / 8;
         // Row 1: replay and the reminder, where question is without a reminder, so the reminder is the same size as replay.
@@ -290,7 +310,7 @@ describe("layout", () => {
         expect(buttons.bin!.at.y + panel.iconSize / 2).toBeLessThan(panel.divider.top);
         expect(panel.divider.top).toBeLessThan(panel.arrowsTop);
         // The arrows start below the border and end above Next, also in a short window.
-        const as = arrowSettings(cs, "mapping1", all, false, textButtons, true);
+        const as = arrowSettings(cs, "mapping1", all, false, true);
         const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize);
         expect(as.positions[0]!.y - above).toBeGreaterThanOrEqual(panel.divider.top + 1);
         expect(as.positions.at(-1)!.y + as.headSize / 2).toBeLessThanOrEqual(cs.h - cs.buttonSize);
@@ -306,10 +326,10 @@ describe("layout", () => {
     const positive = { ...all, useNegativeArrows: false };
     for (const [w, h] of [[1920, 600], [1280, 600], [1024, 600], [1280, 720], [1920, 1080]]) {
       const cs = canvasSettings(w!, h!);
-      for (const textButtons of [0, 1]) {
+      for (const extraRow of [false, true]) {
         for (const flags of [all, positive]) {
-          const panel = rightPanelLayout(cs, textButtons);
-          const as = arrowSettings(cs, "mapping1", flags, false, textButtons);
+          const panel = rightPanelLayout(cs, extraRow, extraRow);
+          const as = arrowSettings(cs, "mapping1", flags, false, extraRow, extraRow);
           const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize);
           // With positive and negative arrows the "+++" label reaches above the arrow head.
           if (flags === all) expect(above).toBeGreaterThan(as.headSize / 2);
@@ -324,8 +344,8 @@ describe("layout", () => {
     const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
     for (const [w, h] of [[1920, 600], [1280, 600], [1024, 600], [1280, 720], [1920, 1080], [1024, 768]]) {
       const cs = canvasSettings(w!, h!);
-      for (const textButtons of [0, 1]) {
-        const as = arrowSettings(cs, "mapping1", all, false, textButtons);
+      for (const extraRow of [false, true]) {
+        const as = arrowSettings(cs, "mapping1", all, false, extraRow, extraRow);
         const k = as.buttonScale;
         const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize) * k;
         for (let i = 1; i < as.positions.length; i++) {
@@ -336,14 +356,14 @@ describe("layout", () => {
         if (h! >= 720) expect(k).toBe(1);
       }
     }
-    expect(arrowSettings(canvasSettings(1920, 600), "mapping1", all, false, 1).buttonScale).toBeLessThan(1);
+    expect(arrowSettings(canvasSettings(1920, 600), "mapping1", all, false, true, true).buttonScale).toBeLessThan(1);
   });
 
   it("keeps the clickable areas of the arrow buttons apart in a short, wide window (#205)", () => {
     const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
     for (const [w, h] of [[1920, 600], [1280, 600], [1280, 720], [1920, 1080]]) {
       const cs = canvasSettings(w!, h!);
-      const as = arrowSettings(cs, "mapping1", all, false, 1);
+      const as = arrowSettings(cs, "mapping1", all, false, true, true);
       expect(as.positions).toHaveLength(7);
       for (let i = 1; i < as.positions.length; i++) expect(as.positions[i]!.y - as.positions[i - 1]!.y).toBeGreaterThanOrEqual(as.buttonHeight - 1e-9);
       expect(as.buttonHeight).toBeGreaterThanOrEqual(as.headSize);

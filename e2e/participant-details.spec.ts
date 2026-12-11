@@ -236,7 +236,7 @@ test("the task reminder is an icon next to replay, as large as it, above questio
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     const cs = canvasSettings(size.width, size.height);
-    const panel = rightPanelLayout(cs, 0, true);
+    const panel = rightPanelLayout(cs, true);
     const box = (await page.getByRole("button", { name: "Task reminder" }).boundingBox())!;
     // In the right column of the first row, level with replay and as large as it.
     expect(Math.abs(box.x + box.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);
@@ -270,8 +270,8 @@ test("the task reminder is an icon next to replay, as large as it, above questio
   // The replay and question buttons, the bin and the arrow buttons work at their new places.
   const l = layout(page, "mapping1", 3);
   const cs = canvasSettings(1280, 720);
-  const panel = rightPanelLayout(cs, 0, true);
-  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, 0, true);
+  const panel = rightPanelLayout(cs, true);
+  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, true);
   const arrow = (weight: number) => as.positions[as.used.indexOf(weight)]!;
   const a = { x: 500, y: 300 };
   const b = { x: 500, y: 550 };
@@ -301,7 +301,7 @@ test("a Mapping screen without a task reminder starts the right panel with repla
     await expect(page.getByRole("button", { name: "Task reminder" })).toHaveCount(0);
 
     const cs = canvasSettings(size.width, size.height);
-    const panel = rightPanelLayout(cs, 0);
+    const panel = rightPanelLayout(cs);
     const half = panel.iconSize / 2;
     const around = (p: XY) => ({ left: p.x - half, top: p.y - half, right: p.x + half, bottom: p.y + half });
     // Nothing is drawn in the right panel above replay and question, and both are drawn at the top.
@@ -331,7 +331,7 @@ test("the soft border of the right panel is drawn across the panel where the lay
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByRole("button", { name: "Next" }).click();
     await waitForCanvas(page, "mapping1");
-    const { divider } = rightPanelLayout(canvasSettings(1280, 720), 0, reminder);
+    const { divider } = rightPanelLayout(canvasSettings(1280, 720), reminder);
     // Per row around the border: how much of the panel's width has the border's grey rather than the panel's.
     await expect(async () => {
       const rows = await page.locator('[data-screen="mapping1"] canvas.lower-canvas').evaluate((el: HTMLCanvasElement, d) => {
@@ -944,7 +944,7 @@ test("the sound button sits next to the bin below replay and question, all four 
   }
 });
 
-test("the FAQ button sits at the top of the right panel, above replay and the Task reminder, question and sound, the bin, a border and the arrows (#230, #243)", async ({ page }) => {
+test("the FAQ button is an icon next to question, below replay and the Task reminder and above sound and the bin, a border and the arrows (#230, #243)", async ({ page }) => {
   await apiAccount(page.request);
   const settings = studySettings({ practice: { ...studySettings().practice, activated: false } });
   settings.mapping1 = { ...settings.mapping1!, reminder: "<p>Draw what you think.</p>", faq: [{ question: "Can I remove an icon?", answer: "<p>Use the bin.</p>" }] };
@@ -960,7 +960,7 @@ test("the FAQ button sits at the top of the right panel, above replay and the Ta
     await page.clock.fastForward(1000);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const cs = canvasSettings(size.width, size.height);
-    const panel = rightPanelLayout(cs, 1, true);
+    const panel = rightPanelLayout(cs, true, true);
     const reminder = (await page.getByRole("button", { name: "Task reminder" }).boundingBox())!;
     const faq = (await page.getByRole("button", { name: "FAQ", exact: true }).boundingBox())!;
     const sound = (await page.getByRole("button", { name: "Sound" }).boundingBox())!;
@@ -969,24 +969,26 @@ test("the FAQ button sits at the top of the right panel, above replay and the Ta
       expect(box.x + box.width).toBeLessThanOrEqual(cs.w);
       expect(box.y + box.height).toBeLessThan(panel.divider.top);
     }
-    expect(faq.y + faq.height).toBeLessThan(reminder.y);
-    expect(Math.abs(faq.y - panel.text[0]!.top)).toBeLessThanOrEqual(1);
-    // Replay and the reminder in the first row; question and sound in the second; the bin in the third, in the left column.
+    // Replay and the reminder in the first row; question and the FAQ in the second; sound and the bin in the third.
+    expect(Math.abs(faq.y + faq.height / 2 - panel.question.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(faq.x + faq.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(faq.width - reminder.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(reminder.y + reminder.height / 2 - panel.replay.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(reminder.x + reminder.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(sound.y + sound.height / 2 - panel.question.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(sound.x + sound.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);
-    expect(panel.bin.x).toBe(panel.replay.x);
+    expect(Math.abs(sound.y + sound.height / 2 - panel.bin.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(sound.x + sound.width / 2 - panel.replay.x)).toBeLessThanOrEqual(1);
+    expect(panel.bin.x).toBe(panel.reminder!.x);
+    expect(panel.bin.y).toBeGreaterThan(panel.question.y + panel.iconSize / 2);
     expect(panel.bin.y + panel.iconSize / 2).toBeLessThan(panel.divider.top);
-    const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, 1, true);
+    const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, true, true);
     expect(as.positions[0]!.y).toBeGreaterThan(panel.bin.y + panel.iconSize / 2);
     expect(as.positions.at(-1)!.y).toBeLessThan(cs.h - cs.buttonSize);
   }
 
-  // The arrow buttons below the text buttons draw arrows.
+  // The arrow buttons below the three rows of icons draw arrows.
   const l = layout(page, "mapping1", 3);
   const cs = canvasSettings(1920, 1080);
-  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, 1, true);
+  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, true, true);
   const icon = { x: 900, y: 500 };
   await place(page, l.icon(0), icon);
   await connect(page, as.positions[as.used.indexOf(2)]!, icon, l.fixed);
@@ -1033,7 +1035,7 @@ test("after closing the FAQ the participant places an icon and draws an arrow (#
   await expect(faq).toBeHidden();
 
   const cs = canvasSettings(1280, 720);
-  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, 1);
+  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, false, true);
   const l = layout(page, "mapping1", 2);
   const a = { x: 600, y: 300 };
   await place(page, l.icon(0), a);
@@ -1059,8 +1061,8 @@ test("each button in the right panel shows its label on hover and is named by it
 
   const { width, height } = page.viewportSize()!;
   const cs = canvasSettings(width, height);
-  const panel = rightPanelLayout(cs, 1, true);
-  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, 1, true);
+  const panel = rightPanelLayout(cs, true, true);
+  const as = arrowSettings(cs, "mapping1", { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true }, false, true, true);
   const centre = async (name: string) => {
     const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };

@@ -70,10 +70,10 @@ export interface MappingCanvasOptions {
   ownPractice?: boolean;
   arrows: ArrowFlags;
   showPrevious: boolean;
-  /** The number of text buttons the page puts in the right panel, such as FAQ and Help (#29); see `rightPanelLayout`. */
-  textButtons?: number;
   /** Whether the page puts a Task reminder button next to replay (#243); see `rightPanelLayout`. */
   reminderButton?: boolean;
+  /** Whether the page puts a FAQ button after question (#29); see `rightPanelLayout`. */
+  faqButton?: boolean;
   onNext: () => void;
   onPrevious: () => void;
   onReplay: () => void;
@@ -402,7 +402,7 @@ export class MappingCanvas {
     this.o = o;
     this.cs = canvasSettings(o.width, o.height);
     this.fs = factorSettings(this.cs, o.mappingType, o.icons.length, !!o.customIcons);
-    this.as = arrowSettings(this.cs, o.mappingType, o.arrows, o.ownPractice, o.textButtons, o.reminderButton);
+    this.as = arrowSettings(this.cs, o.mappingType, o.arrows, o.ownPractice, o.reminderButton, o.faqButton);
     ({ canvas: this.canvas, panels: this.panels } = createPanelCanvas(el, this.cs, (p, e) => this.onEmptyDown(p, e)));
     this.placeDivider();
     this.canvas.add(this.divider);
@@ -460,11 +460,11 @@ export class MappingCanvas {
   }
 
   private buttonPlaces(): ButtonPlaces {
-    return mappingButtonPlaces(this.cs, this.o.showPrevious, this.o.textButtons, this.o.reminderButton);
+    return mappingButtonPlaces(this.cs, this.o.showPrevious, this.o.reminderButton, this.o.faqButton);
   }
 
   private placeDivider() {
-    const { left, top, width, color } = rightPanelLayout(this.cs, this.o.textButtons, this.o.reminderButton).divider;
+    const { left, top, width, color } = rightPanelLayout(this.cs, this.o.reminderButton, this.o.faqButton).divider;
     this.divider.set({ left, top, width, fill: color });
     this.divider.setCoords();
   }
@@ -507,7 +507,7 @@ export class MappingCanvas {
     this.reset();
     this.cs = canvasSettings(width, height);
     this.fs = factorSettings(this.cs, this.o.mappingType, this.o.icons.length, !!this.o.customIcons);
-    this.as = arrowSettings(this.cs, this.o.mappingType, this.o.arrows, this.o.ownPractice, this.o.textButtons, this.o.reminderButton);
+    this.as = arrowSettings(this.cs, this.o.mappingType, this.o.arrows, this.o.ownPractice, this.o.reminderButton, this.o.faqButton);
     const { cs, fs, as } = this;
     if (fs.newConceptBox) this.o.onNewConceptBox?.(fs.newConceptBox);
     this.view = clampView(cs, { zoom: this.view.zoom, x: (this.view.x * cs.availableWidth) / old.availableWidth, y: (this.view.y * cs.h) / old.h }, this.scale);
@@ -643,9 +643,9 @@ export class MappingCanvas {
     const box = target.getBoundingRect();
     // The margin grows with the line height of the left panel, so with few icons it reached over the bin and the
     // neighbouring icons: an arrow button's clickable area already fills its slot in height (its highlight still
-    // spans the panel), the question button stays within the gap around its row, and an icon in the left panel
-    // keeps its highlight in its own column.
-    const m = selection.kind === "question" ? Math.min(this.fs.highlightMargin, this.cs.buttonSize / 4) : this.fs.highlightMargin;
+    // spans the panel), the question button and the bin stay within the gap around their row, clear of the icons
+    // next to them, and an icon in the left panel keeps its highlight in its own column.
+    const m = selection.kind === "question" || selection.kind === "bin" ? Math.min(this.fs.highlightMargin, this.cs.buttonSize / 8) : this.fs.highlightMargin;
     const my = selection.kind === "arrowButton" ? 0 : m;
     // A zoomed icon or arrow can reach over a panel, but its highlight stays in the drawing area.
     const inDrawingArea = selection.kind === "connection" || (selection.kind === "factor" && this.isOnCanvas(selection.factor));

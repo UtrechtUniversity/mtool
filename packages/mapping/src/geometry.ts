@@ -118,38 +118,28 @@ export function usedArrows(mappingType: MappingType, flags: ArrowFlags, ownPract
   );
 }
 
-/** Height of a text button in the right panel, such as FAQ and Help. */
-export const TEXT_BUTTON_HEIGHT = 32;
-
 /**
- * The right panel from the top (#230): `textButtons` text buttons such as FAQ and Help, then the icons, all the same
- * size, two to a row, in the order replay, Task reminder (#243, only with `reminder`), question, sound (#30) and bin,
- * then a soft border and the arrow buttons.
+ * The right panel from the top (#230): the icons, all the same size, two to a row, in the order replay, Task reminder (#243, only with `reminder`), question, FAQ (#29, only with `faq`),
+ * sound (#30) and bin, then a soft border and the arrow buttons.
  */
-export function rightPanelLayout(cs: CanvasSettings, textButtons = 0, reminder = false) {
+export function rightPanelLayout(cs: CanvasSettings, reminder = false, faq = false) {
   const b = cs.buttonSize;
   const gap = b / 4;
   const left = cs.w - cs.rightSideWidth;
   // The button size follows the window width; in a short, wide window the rows would leave the arrows too little room.
   const iconSize = Math.min(b * 0.7, cs.h / 15);
-  const text = Array.from({ length: textButtons }, (_, i) => ({
-    left: left + gap,
-    top: gap + i * (TEXT_BUTTON_HEIGHT + gap),
-    width: cs.rightSideWidth - 2 * gap,
-    height: TEXT_BUTTON_HEIGHT,
-  }));
-  const rowTop = gap + textButtons * (TEXT_BUTTON_HEIGHT + gap);
-  const slot = (i: number): XY => ({ x: left + (cs.rightSideWidth * ((i % 2) + 0.5)) / 2, y: rowTop + iconSize / 2 + Math.floor(i / 2) * (iconSize + gap / 2) });
+  const slot = (i: number): XY => ({ x: left + (cs.rightSideWidth * ((i % 2) + 0.5)) / 2, y: gap + iconSize / 2 + Math.floor(i / 2) * (iconSize + gap / 2) });
   const r = reminder ? 1 : 0;
-  const bin = slot(3 + r);
+  const f = faq ? 1 : 0;
+  const bin = slot(3 + r + f);
   const dividerY = bin.y + iconSize / 2 + gap / 2;
   return {
     iconSize,
     replay: slot(0),
     reminder: reminder ? slot(1) : null,
     question: slot(1 + r),
-    sound: slot(2 + r),
-    text,
+    faq: faq ? slot(2 + r) : null,
+    sound: slot(2 + r + f),
     divider: { left: left + gap, top: dividerY, width: cs.rightSideWidth - 2 * gap, color: "#C8C8C8" },
     bin,
     arrowsTop: dividerY + gap / 2,
@@ -193,12 +183,12 @@ export function arrowLineWidths(cs: CanvasSettings, used: number[]): Record<numb
   return widths;
 }
 
-export function arrowSettings(cs: CanvasSettings, mappingType: MappingType, flags: ArrowFlags, ownPractice = false, textButtons = 0, reminder = false) {
+export function arrowSettings(cs: CanvasSettings, mappingType: MappingType, flags: ArrowFlags, ownPractice = false, reminder = false, faq = false) {
   const headSize = cs.h / 20;
   const used = usedArrows(mappingType, flags, ownPractice);
   const lineWidth = arrowLineWidths(cs, used);
   const above = arrowButtonsAbove(used, lineWidth, headSize);
-  const { space, positions } = arrowLayout(cs, used.length, rightPanelLayout(cs, textButtons, reminder).arrowsTop, above);
+  const { space, positions } = arrowLayout(cs, used.length, rightPanelLayout(cs, reminder, faq).arrowsTop, above);
   return {
     positions,
     // In a very short window the buttons are drawn smaller, so a label stays clear of the arrow above it (#232).
@@ -261,9 +251,9 @@ export type ButtonName = "next" | "previous" | "bin" | "question" | "replay";
 export type ButtonPlaces = Partial<Record<ButtonName, { size: number; at: XY }>>;
 
 /** Size and centre of the buttons of a Mapping screen. */
-export function mappingButtonPlaces(cs: CanvasSettings, showPrevious: boolean, textButtons = 0, reminder = false): ButtonPlaces {
+export function mappingButtonPlaces(cs: CanvasSettings, showPrevious: boolean, reminder = false, faq = false): ButtonPlaces {
   const b = cs.buttonSize;
-  const panel = rightPanelLayout(cs, textButtons, reminder);
+  const panel = rightPanelLayout(cs, reminder, faq);
   return {
     question: { size: panel.iconSize, at: panel.question },
     ...(showPrevious ? { previous: { size: b, at: { x: cs.centerLeftSide, y: b / 2 } } } : {}),
