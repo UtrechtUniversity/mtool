@@ -3,7 +3,7 @@ import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { accountOf, requireAccount } from "../auth.ts";
-import type { Db } from "../db/client.ts";
+import { lockAccount, type Db, type Tx } from "../db/client.ts";
 import { participantSessions, practiceTasks, studies } from "../db/schema.ts";
 import type { Deps } from "../deps.ts";
 import { copyName } from "../services/studies.ts";
@@ -15,7 +15,7 @@ const nameTaken = { message: "You already have a practice task with this name. P
 const taskIdOf = sql<string>`${studies.settings}->'practice'->>'taskId'`;
 
 /** The researcher's Practice task with this ID, or undefined. */
-export async function ownPracticeTask(db: Db, accountId: string, id: string): Promise<PracticeTask | undefined> {
+export async function ownPracticeTask(db: Db | Tx, accountId: string, id: string): Promise<PracticeTask | undefined> {
   const [row] = await db.select({ task: practiceTasks.task }).from(practiceTasks).where(and(eq(practiceTasks.id, id), eq(practiceTasks.accountId, accountId)));
   return row?.task;
 }
@@ -30,8 +30,8 @@ export const practiceTaskRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db 
 
   const owned = (id: string, accountId: string) => and(eq(practiceTasks.id, id), eq(practiceTasks.accountId, accountId));
 
-  const names = async (accountId: string, exceptId?: string) => {
-    const rows = await db
+  const names = async (accountId: string, exceptId?: string, q: Db | Tx = db) => {
+    const rows = await q
       .select({ name: practiceTasks.name })
       .from(practiceTasks)
       .where(and(eq(practiceTasks.accountId, accountId), exceptId ? ne(practiceTasks.id, exceptId) : undefined));
@@ -39,15 +39,15 @@ export const practiceTaskRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db 
   };
 
   /** The researcher's studies that use one of these Practice tasks, with their number of sessions. */
-  const usingStudies = async (accountId: string, taskIds: string[]) => {
+  const usingStudies = async (accountId: string, taskIds: string[], q: Db | Tx = db) => {
     if (!taskIds.length) return [];
-    const rows = await db
+    const rows = await q
       .select({ id: studies.id, taskId: taskIdOf, settings: studies.settings })
       .from(studies)
       .where(and(eq(studies.accountId, accountId), inArray(taskIdOf, taskIds)))
       .orderBy(studies.createdAt);
     const counts = rows.length
-      ? await db
+      ? await q
           .select({ studyId: participantSessions.studyId, total: count() })
           .from(participantSessions)
           .where(inArray(participantSessions.studyId, rows.map((r) => r.id)))
@@ -102,13 +102,19 @@ export const practiceTaskRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db 
       if (!current) return reply.code(404).send(notOwned);
       const error = practiceTaskError(ALL_ARROWS, task);
       if (error) return reply.code(400).send({ message: error });
-      if ((await names(accountId, id)).has(name)) return reply.code(400).send(nameTaken);
-      for (const s of await usingStudies(accountId, [id])) {
-        const studyError = studyPracticeTaskError(s.settings, task);
-        if (studyError) return reply.code(400).send({ message: `Study "${s.topic}" uses this practice task: ${studyError}` });
-      }
-      const [row] = await db.update(practiceTasks).set({ name, task }).where(owned(id, accountId)).returning();
-      return (await toEntries(accountId, [row!]))[0]!;
+      // Studies saved at the same time are checked against this task, so they wait for the change, and it waits for them.
+      const outcome = await db.transaction(async (tx) => {
+        await lockAccount(tx, accountId);
+        if ((await names(accountId, id, tx)).has(name)) return { error: nameTaken };
+        for (const s of await usingStudies(accountId, [id], tx)) {
+          const studyError = studyPracticeTaskError(s.settings, task);
+          if (studyError) return { error: { message: `Study "${s.topic}" uses this practice task: ${studyError}` } };
+        }
+        const [row] = await tx.update(practiceTasks).set({ name, task }).where(owned(id, accountId)).returning();
+        return { row };
+      });
+      if (outcome.error) return reply.code(400).send(outcome.error);
+      return outcome.row ? (await toEntries(accountId, [outcome.row]))[0]! : reply.code(404).send(notOwned);
     },
   );
 
@@ -128,12 +134,17 @@ export const practiceTaskRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db 
     const { id } = request.params;
     const [row] = await db.select({ id: practiceTasks.id }).from(practiceTasks).where(owned(id, accountId));
     if (!row) return reply.code(404).send(notOwned);
-    const used = await usingStudies(accountId, [id]);
-    if (used.length) {
-      const list = used.map((s) => `"${s.topic}"`).join(", ");
-      return reply.code(400).send({ message: `Could not delete practice task! It is used in ${used.length === 1 ? "study" : "studies"} ${list}.` });
-    }
-    await db.delete(practiceTasks).where(owned(id, accountId));
+    const refusal = await db.transaction(async (tx) => {
+      await lockAccount(tx, accountId);
+      const used = await usingStudies(accountId, [id], tx);
+      if (used.length) {
+        const list = used.map((s) => `"${s.topic}"`).join(", ");
+        return `Could not delete practice task! It is used in ${used.length === 1 ? "study" : "studies"} ${list}.`;
+      }
+      await tx.delete(practiceTasks).where(owned(id, accountId));
+      return null;
+    });
+    if (refusal) return reply.code(400).send({ message: refusal });
     return { message: "Practice task has been deleted!" };
   });
 };

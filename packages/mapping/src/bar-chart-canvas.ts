@@ -1,6 +1,6 @@
 import type { ParticipantBarChart } from "@mtool/schemas";
 import { FabricImage, FabricText, Point, Polygon, Rect, type Canvas, type FabricObject } from "fabric";
-import { axisSettings, canvasSettings, rightArrow, rotateAround, type AxisSettings, type ButtonName, type ButtonPlaces, type CanvasSettings, type XY } from "./geometry.ts";
+import { axisOutline, axisSettings, canvasSettings, type AxisSettings, type ButtonName, type ButtonPlaces, type CanvasSettings, type XY } from "./geometry.ts";
 import { addButtons, createPanelCanvas, layoutPanels, loadImage, placeButtons, sizeImage } from "./mapping-canvas.ts";
 
 // The bar chart screen of the reference version (participant/barChartScreen.js), on fabric 7.
@@ -38,7 +38,7 @@ export class BarChartCanvas {
     this.b = o.barChart;
     this.cs = canvasSettings(o.width, o.height);
     this.nBars = 1 + Math.floor((this.b.xEnd - this.b.xStart) / this.b.xStepSize);
-    this.maxIcons = (this.b.yEnd - this.b.yStart) / this.b.yStepSize - 1;
+    this.maxIcons = (this.b.yEnd - this.b.yStart) / this.b.yStepSize;
     this.bars = new Array<number>(this.nBars).fill(this.b.yStart);
     this.ax = axisSettings(this.cs, this.nBars, this.maxIcons);
     ({ canvas: this.canvas, panels: this.panels } = createPanelCanvas(el, this.cs, (p) => void this.onEmptyClick(p)));
@@ -116,11 +116,10 @@ export class BarChartCanvas {
       label.on("mousedown", () => this.onLabel(i));
       add(label);
     });
-    add(text(b.xTitle, ax.zeroPos.x + ax.w, ax.zeroPos.y + ax.iconSize / 2, "left", "bottom"));
+    add(text(b.xTitle, ax.zeroPos.x + ax.w + ax.axisHeadSize, ax.zeroPos.y + ax.iconSize / 2, "left", "bottom"));
 
-    const maxY = (b.yEnd - b.yStart) / b.yStepSize;
-    for (let i = 0; i < maxY + 2; i++) {
-      const y = ax.iconYCenters[i]! + 0.5 * ax.iconSize;
+    for (let i = 0; i <= this.maxIcons; i++) {
+      const y = ax.zeroPos.y - i * ax.iconSize;
       add(
         new Rect({ left: ax.zeroPos.x - ax.tickLength, top: y, width: ax.tickLength, height: ax.tickWidth, fill: "black", originX: "left", originY: "center", selectable: false, evented: false }),
         text(String(b.yStart + i * b.yStepSize), ax.zeroPos.x - ax.iconSize / 2, y, "center", "center"),
@@ -130,9 +129,7 @@ export class BarChartCanvas {
   }
 
   private axis(length: number, rotation: number) {
-    const { ax } = this;
-    const outline = rightArrow(ax.zeroPos, length, ax.axisHeadSize, ax.axisWidth).map((p) => rotateAround(p, ax.zeroPos, rotation));
-    return new Polygon(outline, { fill: "black", strokeWidth: 0, selectable: false, evented: false });
+    return new Polygon(axisOutline(this.ax, length, rotation), { fill: "black", strokeWidth: 0, selectable: false, evented: false });
   }
 
   private key = (bar: number, pos: number) => `${bar}:${pos}`;
@@ -173,8 +170,11 @@ export class BarChartCanvas {
   async restore(bars: number[]) {
     await this.ready;
     if (bars.length !== this.nBars) return;
+    // Progress saved before #186 can hold a bar one step above yEnd; such a value was the bug, so it comes back as yEnd.
+    const top = this.b.yStart + this.maxIcons;
     for (let i = 0; i < bars.length; i++) {
-      while (this.bars[i]! < bars[i]! && this.ax.iconYCenters[this.bars[i]! - this.b.yStart] !== undefined) await this.addIcon(i);
+      const target = Math.min(bars[i]!, top);
+      while (this.bars[i]! < target) await this.addIcon(i);
     }
   }
 

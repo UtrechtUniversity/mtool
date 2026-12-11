@@ -1,6 +1,7 @@
 import { arrowSettings, canvasSettings, factorSettings, type FixedPosition, type XY } from "@mtool/mapping";
 import { fixedIconPosition, type StudySettings } from "@mtool/schemas";
 import { expect, test, type Page } from "@playwright/test";
+import { copyFileSync } from "node:fs";
 import { click, connect, createStudy, exportRows, layout, pixelBox, place, solidPng, spyOnMedia, studySettings, submit, uploadMedia, waitForCanvas, type Rect } from "./canvas";
 import { apiAccount, PARTICIPANT } from "./helpers";
 
@@ -27,7 +28,12 @@ async function redStudy(page: Page, nIcons: number, options: { sizes?: [number, 
   const s: StudySettings = studySettings({ consentText: "", negativeArrows: options.negativeArrows ?? true }, nIcons);
   s.practice = { ...s.practice, activated: false };
   s.mapping1!.icons = s.mapping1!.icons.map((icon, i) => ({ ...icon, image: { link: links[i % links.length]! } }));
-  s.mapping1!.fixedIcon = { image: { link: links[0]! }, position: options.fixed ?? "right-center", movable: false };
+  // An image of its own: Study creation refuses the fixed icon's image as an icon (#272).
+  const red = solidPng(...sizes[0]!);
+  const copy = red.replace(/\.png$/, "-fixed.png");
+  copyFileSync(red, copy);
+  const fixed = (await uploadMedia(page.request, "red fixed", "image", copy)).link;
+  s.mapping1!.fixedIcon = { image: { link: fixed }, position: options.fixed ?? "right-center", movable: false };
   return s;
 }
 
@@ -194,7 +200,7 @@ test("icons keep their position relative to the canvas edges between 1024 by 768
   await click(page, n.next);
   await submit(page);
   const rows = await exportRows(page.request, id, (r) => expect(mappingRows(r)).toHaveLength(1));
-  expect(mappingRows(rows)).toEqual(["A,red 200x200,2"]);
+  expect(mappingRows(rows)).toEqual(["A,red fixed,2"]);
 });
 
 for (const step of ["practiceMapping", "mapping1"] as const) {

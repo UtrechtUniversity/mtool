@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { barChartLayout, click, connect, createStudy, exportRows, layout, place, publicFile, studySettings, submit, uploadMedia, waitForCanvas } from "./canvas";
 import { ADMIN, apiAccount, PARTICIPANT } from "./helpers";
 
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 // Runs in the "tablet" project: an iPad in landscape, operated by touch.
@@ -63,7 +63,7 @@ test("a participant completes the study on a tablet by touch", async ({ page }) 
 
   await page.getByRole("button", { name: "Next" }).tap();
   await waitForCanvas(page, "barChartDrawing");
-  const { ax, next } = barChartLayout(page, 2, 2);
+  const { ax, next } = barChartLayout(page, 2, 3);
   await click(page, { x: ax.iconXCenters[1]!, y: ax.iconYCenters[0]! }, true);
   await click(page, next, true);
   await submit(page, true);

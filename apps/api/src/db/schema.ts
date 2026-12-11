@@ -68,6 +68,7 @@ export const studies = pgTable(
     settings: jsonb().$type<StudySettings>().notNull(),
     active: boolean().notNull().default(true),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.accountId)],
 );

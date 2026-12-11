@@ -7,7 +7,7 @@ import { apiAccount, PARTICIPANT } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 test.describe.configure({ timeout: 120_000 });
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 const noPractice = () => studySettings({ practice: { ...studySettings().practice, activated: false } }, 2);
@@ -187,7 +187,7 @@ test("the offline version starts a new participant each time and warns before an
   await page.getByRole("button", { name: "Log in" }).click();
   const row = page.locator(`tr[data-study="${id}"]`);
   await expect(page.getByText("The app is being saved on this device")).toBeHidden({ timeout: 30_000 });
-  await row.getByRole("button", { name: "Download study" }).click();
+  await row.getByRole("button", { name: "Download", exact: true }).click();
   await expect(row.getByText(/^Downloaded /)).toBeVisible({ timeout: 60_000 });
 
   await row.getByRole("link", { name: "Start" }).click();
@@ -219,7 +219,7 @@ async function downloadOffline(page: Page, email: string, password: string, id: 
   await page.getByRole("button", { name: "Log in" }).click();
   const row = page.locator(`tr[data-study="${id}"]`);
   await expect(page.getByText("The app is being saved on this device")).toBeHidden({ timeout: 30_000 });
-  await row.getByRole("button", { name: "Download study" }).click();
+  await row.getByRole("button", { name: "Download", exact: true }).click();
   await expect(row.getByText(/^Downloaded /)).toBeVisible({ timeout: 60_000 });
   return row;
 }

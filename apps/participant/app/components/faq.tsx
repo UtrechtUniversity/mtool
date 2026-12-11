@@ -20,7 +20,7 @@ export function FaqDialog({ faq, open, onOpenChange, buttonClass }: { faq: FaqIt
         <div className="max-h-[60vh] divide-y overflow-y-auto border-y">
           {faq.map((f, i) => (
             <details key={i} className="group py-2">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium [&::-webkit-details-marker]:hidden">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
                 {f.question}
                 <Icon icon={expandIcon} className="size-6 shrink-0 transition-transform group-open:rotate-180" />
               </summary>

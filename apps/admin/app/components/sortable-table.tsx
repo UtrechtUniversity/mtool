@@ -5,6 +5,8 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type PointerEve
 export interface Column<T> {
   name: string;
   value?: (row: T) => string;
+  /** What the column sorts by, when that is not the text it shows. */
+  sortValue?: (row: T) => string;
   cell?: (row: T) => ReactNode;
   sortable?: boolean;
   width?: string;
@@ -68,7 +70,7 @@ export function SortableTable<T>({
   const sorted = [...rows];
   const sortColumn = sort && columns[sort.index];
   if (sort && sortColumn?.value) {
-    const value = sortColumn.value;
+    const value = sortColumn.sortValue ?? sortColumn.value;
     sorted.sort((a, b) => value(a).localeCompare(value(b), undefined, { numeric: true }) * (sort.asc ? 1 : -1));
   }
 
@@ -172,3 +174,11 @@ export function SortableTable<T>({
 
 /** A date as the reference version showed it (JavaScript `toDateString`, e.g. "Tue Nov 23 2021"). */
 export const dateString = (iso: string) => new Date(iso).toDateString();
+
+/** A date as `dateString` shows it, with the time in hours and minutes, e.g. "Tue Nov 23 2021 14:05". */
+export const dateTimeString = (iso: string) => {
+  const date = new Date(iso);
+  // Not toLocaleTimeString: some locales use a dot or other digits, next to the English date.
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dateString(iso)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};

@@ -325,6 +325,8 @@ export default function MediaOverview({ loaderData }: Route.ComponentProps) {
                 { name: "Type", value: (m) => m.type, sortable: true, width: "80px" },
                 { name: "Note", value: (m) => m.note, width: "100px" },
                 { name: "Added at", value: (m) => dateString(m.addedAt), width: "140px" },
+                // Also in search results, which come from all folders (#278).
+                { name: "Folder", value: (m) => folderLabel(folders, folderOf(m)), sortable: true, width: "120px" },
                 {
                   name: "",
                   // One column for the four buttons, so File name and Name keep the most room next to the folders (#201).

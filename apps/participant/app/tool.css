@@ -90,8 +90,16 @@ body {
 }
 
 /* The help image of an own Practice task (#26); more visible than the half transparent default image. */
-.practice-help {
+.practice-help-area {
   position: fixed;
+  top: 0;
+  /* Not hidden: that makes a scroll box, which the browser scrolls to show the focused enlarge button. */
+  overflow: clip;
+  pointer-events: none;
+}
+
+.practice-help {
+  position: absolute;
   box-sizing: border-box;
   border: 1px solid #bbbbbb;
   background: #ffffff;
@@ -106,8 +114,6 @@ body {
 
 .practice-help-enlarge {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
   width: 32px;
   height: 32px;
   padding: 2px;

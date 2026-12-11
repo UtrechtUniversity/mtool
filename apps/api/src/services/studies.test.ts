@@ -1,4 +1,4 @@
-import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, studySettings } from "@mtool/schemas";
+import { BUTTON_LABELS, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newPracticeTask, studySettings, type PracticeTask } from "@mtool/schemas";
 import { describe, expect, it } from "vitest";
 import { validSettings } from "../fixtures.ts";
 import { toParticipantStudy } from "./participant-study.ts";
@@ -258,6 +258,29 @@ describe("zooming with the mouse wheel (#242)", () => {
   });
 });
 
+describe("arrows of a saved Practice task (#267)", () => {
+  it("go to the participant app, and a task saved before them has none, so it offers the study's arrows", () => {
+    const task: PracticeTask = { ...newPracticeTask(), arrows: { positiveArrows: true, negativeArrows: false, doubleHeadedArrows: true, weightedArrows: false } };
+    expect(toParticipantStudy(crypto.randomUUID(), validSettings(), new Map(), task).practice.task?.arrows).toEqual({
+      usePositiveArrows: true,
+      useNegativeArrows: false,
+      useDoubleHeadedArrows: true,
+      useWeightedArrows: false,
+    });
+    delete task.arrows;
+    expect(toParticipantStudy(crypto.randomUUID(), validSettings(), new Map(), task).practice.task?.arrows).toBeUndefined();
+  });
+});
+
+describe("fixed icon position of a saved Practice task (#270)", () => {
+  it("goes to the participant app, and a task saved before it has none, so participants get the fixed icon where it was", () => {
+    const task: PracticeTask = { ...newPracticeTask(), fixedIcon: { name: "sea", image: { link: "/api/files/a/sea.png" }, position: "top-left" } };
+    expect(toParticipantStudy(crypto.randomUUID(), validSettings(), new Map(), task).practice.task?.fixedIconPosition).toBe("top-left");
+    delete task.fixedIcon.position;
+    expect(toParticipantStudy(crypto.randomUUID(), validSettings(), new Map(), task).practice.task?.fixedIconPosition).toBeUndefined();
+  });
+});
+
 describe("placing icons (#28)", () => {
   it("is by dragging for studies saved before the setting, also with the old Drag arrows setting, and by clicking when the researcher chose it", () => {
     const s = validSettings();
@@ -267,5 +290,24 @@ describe("placing icons (#28)", () => {
     expect(toParticipantStudy(crypto.randomUUID(), parsed, new Map()).placeIcons).toBe("drag");
     expect(toParticipantStudy(crypto.randomUUID(), { ...validSettings(), placeIcons: "click" }, new Map()).placeIcons).toBe("click");
     expect(studySettings.safeParse({ ...validSettings(), placeIcons: "both" }).success).toBe(false);
+  });
+});
+
+describe("hover labels of the right panel (#300)", () => {
+  it("are the defaults in studies saved before them", () => {
+    const s = validSettings();
+    delete s.buttonLabels;
+    expect(studySettings.safeParse(s).success).toBe(true);
+    expect(toParticipantStudy(crypto.randomUUID(), s, new Map()).buttonLabels).toEqual(BUTTON_LABELS);
+  });
+
+  it("are the researcher's texts, with the default for an empty field", () => {
+    const parsed = studySettings.parse(validSettings({ buttonLabels: { replay: " Wiederholen ", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "" } }));
+    const p = toParticipantStudy(crypto.randomUUID(), parsed, new Map());
+    expect(p.buttonLabels).toMatchObject({ replay: "Wiederholen", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "Delete", question: "Question" });
+  });
+
+  it("refuses a label longer than 100 characters", () => {
+    expect(studySettings.safeParse(validSettings({ buttonLabels: { replay: "x".repeat(101) } })).success).toBe(false);
   });
 });

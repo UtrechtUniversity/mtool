@@ -1,17 +1,16 @@
-import { arrowSettings, canvasSettings, factorSettings, rightPanelLayout, type ArrowFlags, type XY } from "@mtool/mapping";
+import { arrowSettings, boxToView, canvasSettings, factorSettings, rightPanelLayout, ZOOM_STEP, type ArrowFlags, type FixedPosition, type View, type XY } from "@mtool/mapping";
 import { DEFAULT_MEDIA, type PracticeTask, type PracticeTaskEntry, type StudySettings } from "@mtool/schemas";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { click, connect, createStudy, expectPlayed, onScreen, place, publicFile, solidPng, spyOnMedia, studySettings, uploadMedia, waitForCanvas } from "./canvas";
+import { click, connect, createStudy, drag, expectPlayed, onScreen, pixelBox, place, publicFile, solidPng, spyOnMedia, studySettings, uploadMedia, waitForCanvas } from "./canvas";
 import { ADMIN, API, apiAccount, PARTICIPANT } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 test.describe.configure({ timeout: 120_000 });
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 const FLAGS: ArrowFlags = { usePositiveArrows: true, useNegativeArrows: false, useDoubleHeadedArrows: false, useWeightedArrows: true };
-// The editor of a saved Practice task offers every arrow.
-const EDITOR_FLAGS: ArrowFlags = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+const SIGNED_FLAGS: ArrowFlags = { ...FLAGS, useNegativeArrows: true };
 
 /** Positions on an own Practice task of `nIcons` icons, on a canvas of `width` by `height` at `origin`, with `textButtons` text buttons in the right panel. */
 function ownLayout(width: number, height: number, nIcons: number, origin: XY = { x: 0, y: 0 }, flags = FLAGS, textButtons = 0) {
@@ -22,6 +21,8 @@ function ownLayout(width: number, height: number, nIcons: number, origin: XY = {
   return {
     icon: (i: number) => at(fs.initialFactorPositions[i]!),
     fixed: at(fs.fixedFactorPositions["right-center"]),
+    fixedOn: (position: FixedPosition) => at(fs.fixedFactorPositions[position]),
+    iconSize: fs.iconSize,
     arrow: (weight: number) => at(as.positions[as.used.indexOf(weight)]!),
     arrowWeights: as.used,
     next: at({ x: cs.centerRightSide, y: cs.h - cs.buttonSize / 2 }),
@@ -76,6 +77,9 @@ test("participants pass an own Practice task only with exactly its solution, hel
   const help = page.getByTestId("practice-help-image");
   await expect(help).toBeVisible();
   expect((await help.boundingBox())!.width).toBeGreaterThanOrEqual(300);
+  // The frame with its border is 20% lower than the drawing area of a 1280 by 720 window, its ratio before #283.
+  const frame = (await help.locator("..").boundingBox())!;
+  expect(frame.height).toBeCloseTo((0.8 * frame.width * 720) / canvasSettings(1280, 720).availableWidth, 0);
   await expect(help.locator("image")).toHaveCount(2);
   await expect(help.locator('image[href="/participant/images/B.png"]')).toHaveCount(0);
   await expect(help.locator("polygon")).toHaveCount(1);
@@ -111,6 +115,117 @@ test("participants pass an own Practice task only with exactly its solution, hel
 });
 
 // Surya's version wrote the Practice task into its HTML unescaped (#75).
+test("the help image of an own Practice task scales with the canvas, clear of the fixed icon and the zoom buttons (#305)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" })));
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await toPractice(page, id);
+  // The frame around the image, with its border.
+  const help = page.getByTestId("practice-help-image").locator("..");
+  const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  for (const size of [
+    { width: 1920, height: 1080 },
+    { width: 1024, height: 768 },
+  ]) {
+    await page.setViewportSize(size);
+    const cs = canvasSettings(size.width, size.height);
+    const fs = factorSettings(cs, "practiceMapping", 2);
+    await expect.poll(async () => (await help.boundingBox())!.width).toBeCloseTo(cs.availableWidth * 0.4, 0);
+    const box = (await help.boundingBox())!;
+    const fixed = ownLayout(size.width, size.height, 2).fixed;
+    expect(overlaps(box, { x: fixed.x - fs.iconSize / 2, y: fixed.y - fs.iconSize / 2, width: fs.iconSize, height: fs.iconSize })).toBe(false);
+    for (const name of ["Zoom out", "Reset zoom", "Zoom in"]) {
+      expect(overlaps(box, (await page.getByRole("button", { name, exact: true }).boundingBox())!)).toBe(false);
+    }
+    await page.getByRole("button", { name: "Enlarge the help image" }).click();
+    await expect(page.getByTestId("practice-help-large")).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.clock.fastForward(1000);
+    await expect(page.getByTestId("practice-help-large")).toBeHidden();
+  }
+});
+
+test("the help image of an own Practice task is fixed on the canvas: it zooms and moves with it, and the zoom reset brings it back (#303)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" })));
+  await toPractice(page, id);
+  const cs = canvasSettings(1280, 720);
+  const help = page.getByTestId("practice-help-image").locator("..");
+  const unzoomed = (await help.boundingBox())!;
+  const shownAt = (view: View) => boxToView(cs, view, unzoomed);
+  const expectAt = async (b: { x: number; y: number; width: number; height: number }) => {
+    await expect.poll(async () => (await help.boundingBox())!.x).toBeCloseTo(b.x, 0);
+    const box = (await help.boundingBox())!;
+    expect(box.y).toBeCloseTo(b.y, 0);
+    expect(box.width).toBeCloseTo(b.width, 0);
+    expect(box.height).toBeCloseTo(b.height, 0);
+  };
+
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expectAt(shownAt({ zoom: ZOOM_STEP, x: 0, y: 0 }));
+  // Clicks on it still reach the canvas, and it is still enlarged with one click.
+  const box = (await help.boundingBox())!;
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.tagName, [box.x + box.width / 2, box.y + box.height / 2]);
+  expect(under).toBe("CANVAS");
+  await page.getByRole("button", { name: "Enlarge the help image" }).click();
+  await expect(page.getByTestId("practice-help-large")).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.clock.fastForward(1000);
+  await expect(page.getByTestId("practice-help-large")).toBeHidden();
+
+  // Dragging the empty canvas moves it along.
+  const from = { x: cs.leftSideWidth + cs.availableWidth * 0.3, y: cs.h * 0.8 };
+  await drag(page, from, { x: from.x - 40, y: from.y + 30 });
+  await expectAt(shownAt({ zoom: ZOOM_STEP, x: -40, y: 30 }));
+
+  // Zoomed in further it moves partly out of view, behind the right panel.
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(async () => (await help.boundingBox())!.width).toBeGreaterThan(unzoomed.width * 1.5);
+  const zoomed = (await help.boundingBox())!;
+  expect(zoomed.x + zoomed.width).toBeGreaterThan(cs.w - cs.rightSideWidth);
+  // What is pushed over the panel is hidden, like the zoomed canvas.
+  const area = page.locator(".practice-help-area");
+  await expect(area).toHaveCSS("overflow", "clip");
+  const areaBox = (await area.boundingBox())!;
+  expect(areaBox.x + areaBox.width).toBeLessThanOrEqual(cs.w - cs.rightSideWidth);
+  // Its enlarge button stays in the corner of the part in view.
+  const enlarge = page.getByRole("button", { name: "Enlarge the help image" });
+  const button = (await enlarge.boundingBox())!;
+  expect(button.x + button.width).toBeLessThanOrEqual(cs.w - cs.rightSideWidth);
+  expect(button.y + button.height).toBeLessThanOrEqual(zoomed.y + zoomed.height);
+  await enlarge.click();
+  await expect(page.getByTestId("practice-help-large")).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.clock.fastForward(1000);
+  await expect(page.getByTestId("practice-help-large")).toBeHidden();
+  await expect.poll(async () => (await help.boundingBox())!.x).toBeCloseTo(zoomed.x, 0);
+
+  await page.getByRole("button", { name: "Reset zoom", exact: true }).click();
+  await expectAt(unzoomed);
+});
+
+test("the image of the default Practice task is fixed on the canvas: it zooms with it, and the zoom reset brings it back (#303)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings({ consentText: "" }));
+  await toPractice(page, id);
+  const cs = canvasSettings(1280, 720);
+  const center = { x: cs.mappingCenterX, y: cs.h / 2 };
+  // The top of the drawing area, above the fixed icon, where the image is.
+  const drawn = async () => (await pixelBox(page, "practiceMapping", { left: cs.leftSideWidth + 4, top: 0, right: cs.w - cs.rightSideWidth - 4, bottom: cs.h * 0.4 }, "notWhite"))!;
+  const unzoomed = await drawn();
+
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  // Zoomed around the centre of the drawing area, its left and bottom edges move away from the centre.
+  await expect.poll(async () => (await drawn()).left).toBeCloseTo(center.x + (unzoomed.left - center.x) * ZOOM_STEP, -1);
+  expect((await drawn()).bottom).toBeCloseTo(center.y + (unzoomed.bottom - center.y) * ZOOM_STEP, -1);
+
+  await page.getByRole("button", { name: "Reset zoom", exact: true }).click();
+  await expect.poll(async () => (await drawn()).left).toBeCloseTo(unzoomed.left, 0);
+  expect((await drawn()).bottom).toBeCloseTo(unzoomed.bottom, 0);
+});
+
 test("markup in the name, icons and help text of a Practice task is shown as text and never run", async ({ page }) => {
   const evil = '<img src=x onerror="window.xss=1">';
   const a = `A${evil}`;
@@ -171,6 +286,29 @@ test("an own Practice task without a help text shows no Help button, and with fa
   await onScreen(page, "practiceMapping");
 });
 
+test("an icon on the canvas that no arrow of the solution uses makes the Practice task wrong, also with the right arrows (#294)", async ({ page }) => {
+  await spyOnMedia(page);
+  await apiAccount(page.request);
+  const s = await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" }), "");
+  const id = await createStudy(page.request, { ...s, instructionAudio: true, practice: { ...s.practice, failFeedback: "audio", failText: "" } });
+  await toPractice(page, id);
+  const l = ownLayout(1280, 720, 2);
+  const a = { x: 450, y: 450 };
+  const b = { x: 600, y: 250 };
+  await place(page, l.icon(0), a);
+  await connect(page, l.arrow(2), a, l.fixed);
+  await place(page, l.icon(1), b);
+  await click(page, l.next);
+  await expectPlayed(page, DEFAULT_MEDIA.practiceFailAudio);
+  await onScreen(page, "practiceMapping");
+
+  // Back in the left panel, B no longer counts.
+  await click(page, l.bin);
+  await click(page, b);
+  await click(page, l.next);
+  await expect(page.locator('[data-screen="video"]')).toBeVisible();
+});
+
 test("the Help button of an own Practice task shows its label on hover inside the right panel, like the other buttons (#244)", async ({ page }) => {
   await apiAccount(page.request);
   const id = await createStudy(page.request, await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" }), "Draw one arrow."));
@@ -221,16 +359,24 @@ test("the researcher draws the solution of a saved Practice task on its own page
   // Before the images are loaded, the stored solution would replace what the test draws.
   await expect(canvas).toHaveAttribute("data-ready", "true");
   const box = (await canvas.locator("canvas.lower-canvas").boundingBox())!;
-  const l = ownLayout(box.width, box.height, 2, { x: box.x, y: box.y }, EDITOR_FLAGS);
+  // The drawing area has the ratio of the help image (#283).
+  const cs = canvasSettings(box.width, box.height);
+  const preview = (await page.getByTestId("practice-help-preview").locator("svg").boundingBox())!;
+  expect(cs.availableWidth / cs.h).toBeCloseTo(preview.width / preview.height, 1);
+  expect(preview.height).toBeCloseTo((0.8 * preview.width * 720) / canvasSettings(1280, 720).availableWidth, 0);
+  // A task saved before #267 has no arrows of its own; the editor offers the kinds its solution uses.
+  await expect(page.getByRole("checkbox", { name: "neutral" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "weighted arrows" })).toBeChecked();
+  const l = ownLayout(box.width, box.height, 2, { x: box.x, y: box.y }, FLAGS);
   // A and Y are where the stored task has them. Put B on the canvas and replace the solution with a weak arrow from B to Y.
   const a = l.area({ x: 0.2, y: 0.6 });
   const y = l.area({ x: 0.8, y: 0.75 });
   const b = l.area({ x: 0.55, y: 0.9 });
   await place(page, l.icon(1), b);
   await connect(page, l.arrow(1), b, y);
-  // Clicking the A to Y arrow and the bin removes it.
-  await click(page, { x: (a.x + y.x) / 2, y: (a.y + y.y) / 2 });
+  // Clicking the bin and the A to Y arrow removes it.
   await click(page, l.bin);
+  await click(page, { x: (a.x + y.x) / 2, y: (a.y + y.y) / 2 });
   await expect(page.getByTestId("practice-help-preview").locator("polygon")).toHaveCount(1);
   await expect(page.getByTestId("practice-help-preview").locator(`image[href="${B.link}"]`)).toHaveCount(1);
 
@@ -238,6 +384,8 @@ test("the researcher draws the solution of a saved Practice task on its own page
   await expect(page.getByText("Practice task updated successfully.")).toBeVisible();
   expect((await stored()).solution).toEqual([["B", "Y", 1]]);
   expect((await stored()).positions.B!.x).toBeCloseTo(0.55, 1);
+  // Without a change to the arrows the task keeps offering the arrows of the studies that use it.
+  expect((await stored()).arrows).toBeUndefined();
 
   // Another image for B keeps its place and its arrow.
   await page.goto(`${ADMIN}/practice/edit/${id}`);
@@ -249,6 +397,179 @@ test("the researcher draws the solution of a saved Practice task on its own page
   await expect(page.getByText("Practice task updated successfully.").last()).toBeVisible();
   expect((await stored()).solution).toEqual([["C", "Y", 1]]);
   expect((await stored()).positions.C!.x).toBeCloseTo(0.55, 1);
+  expect((await stored()).arrows).toBeUndefined();
+
+  // Choosing an arrow gives the task arrows of its own; its solution has no strong arrow any more, so it is shown without weighted arrows.
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  await page.getByRole("checkbox", { name: "double-headed" }).check();
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("Practice task updated successfully.").last()).toBeVisible();
+  expect((await stored()).arrows).toEqual({ positiveArrows: true, negativeArrows: false, doubleHeadedArrows: true, weightedArrows: false });
+});
+
+// The fixed icon could be given the image of an icon; the canvas then put it on that icon, where it couldn't be seen (#263).
+test("the fixed icon of a Practice task stays on the canvas when it is changed to another image and back, and is saved (#263)", async ({ page }) => {
+  await apiAccount(page.request);
+  const A = await uploadMedia(page.request, "A", "image", publicFile("/participant/images/A.png"));
+  const B = await uploadMedia(page.request, "B", "image", publicFile("/participant/images/B.png"));
+  const Y = await uploadMedia(page.request, "Y", "image", solidPng(40, 40));
+  const graph = await uploadMedia(page.request, "graph", "image", publicFile("/participant/images/C.png"));
+  const { id } = await savePracticeTask(page.request, ownTask({ A: A.link, B: B.link, Y: Y.link }));
+  const stored = async () => ((await (await page.request.get(`${API}/api/practice-tasks/${id}`)).json()) as PracticeTaskEntry).task;
+
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  const canvas = page.getByTestId("practice-solution-canvas");
+  const preview = page.getByTestId("practice-help-preview");
+  const fixedMenu = page.getByRole("menu", { name: "Fixed icon of the practice task" });
+  const chooseFixed = async (name: string) => {
+    await page.getByRole("button", { name: "Fixed icon of the practice task" }).click();
+    await fixedMenu.getByRole("menuitem", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Fixed icon of the practice task" })).toHaveText(name);
+    await expect(canvas).toHaveAttribute("data-ready", "true");
+  };
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+
+  // The images of the icons are not offered for the fixed icon, nor the fixed icon's image for an icon.
+  await page.getByRole("button", { name: "Fixed icon of the practice task" }).click();
+  await expect(fixedMenu.getByRole("menuitem")).toHaveText(["None", "Y", "graph"]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Image of practice icon 1" }).click();
+  await expect(page.getByRole("menu", { name: "Image of practice icon 1" }).getByRole("menuitem")).toHaveText(["A", "graph"]);
+  await page.keyboard.press("Escape");
+
+  // The new image keeps the place and the arrow of the fixed icon, also after changing it back and again.
+  for (const [name, link] of [["graph", graph.link], ["Y", Y.link], ["graph", graph.link]] as const) {
+    await chooseFixed(name);
+    await expect(preview.locator(`image[href="${link}"]`)).toHaveCount(1);
+    await expect(preview.locator("image")).toHaveCount(2);
+    await expect(preview.locator("polygon")).toHaveCount(1);
+  }
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("Practice task updated successfully.")).toBeVisible();
+  const task = await stored();
+  expect(task.fixedIcon).toEqual({ name: "graph", image: { link: graph.link } });
+  expect(task.solution).toEqual([["A", "graph", 2]]);
+  expect(task.positions.graph!.x).toBeCloseTo(0.8, 1);
+  expect(task.positions.graph!.y).toBeCloseTo(0.75, 1);
+  expect(task.positions.A!.x).toBeCloseTo(0.2, 1);
+});
+
+test("the researcher chooses the position of the fixed icon of a Practice task, which moves it on the canvas and in the help image and keeps the arrows (#270)", async ({ page }) => {
+  await apiAccount(page.request);
+  const A = await uploadMedia(page.request, "A", "image", publicFile("/participant/images/A.png"));
+  const B = await uploadMedia(page.request, "B", "image", publicFile("/participant/images/B.png"));
+  const Y = await uploadMedia(page.request, "Y", "image", solidPng(40, 40));
+  const { id } = await savePracticeTask(page.request, ownTask({ A: A.link, B: B.link, Y: Y.link }));
+  const stored = async () => ((await (await page.request.get(`${API}/api/practice-tasks/${id}`)).json()) as PracticeTaskEntry).task;
+  const positionButton = page.getByRole("button", { name: "Fixed icon position of the practice task" });
+  const canvas = page.getByTestId("practice-solution-canvas");
+  const preview = page.getByTestId("practice-help-preview");
+  // The help image draws the drawing area of a 1280 by 576 window (#283).
+  const help = canvasSettings(1280, 576);
+  const fixedInPreview = async () => {
+    const image = preview.locator(`image[href="${Y.link}"]`);
+    return { x: Number(await image.getAttribute("x")), y: Number(await image.getAttribute("y")) };
+  };
+
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  // A task saved before #270 has the fixed icon at the right, where participants have always had it.
+  await expect(positionButton).toHaveText("right-center");
+  await expect.poll(async () => (await fixedInPreview()).x).toBeGreaterThan(help.mappingCenterX);
+
+  await positionButton.click();
+  await expect(page.getByRole("menu", { name: "Fixed icon position of the practice task" }).getByRole("menuitem")).toHaveText([
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "left-center",
+    "right-center",
+    "center",
+  ]);
+  await page.getByRole("menuitem", { name: "top-left" }).click();
+  await expect(positionButton).toHaveText("top-left");
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect.poll(async () => (await fixedInPreview()).x).toBeLessThan(help.mappingCenterX);
+  expect((await fixedInPreview()).y).toBeLessThan(help.h / 4);
+  await expect(preview.locator("polygon")).toHaveCount(1);
+
+  // The fixed icon is at the top left of the canvas: an arrow from B reaches it there. It stays there when dragged.
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.locator("canvas.lower-canvas").boundingBox())!;
+  const l = ownLayout(box.width, box.height, 2, { x: box.x, y: box.y }, FLAGS);
+  const fixed = l.fixedOn("top-left");
+  const b = l.area({ x: 0.5, y: 0.4 });
+  await place(page, l.icon(1), b);
+  await connect(page, l.arrow(1), b, fixed);
+  await place(page, fixed, l.area({ x: 0.5, y: 0.8 }));
+  await expect(preview.locator("polygon")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("Practice task updated successfully.")).toBeVisible();
+  const task = await stored();
+  expect(task.fixedIcon).toEqual({ name: "Y", image: { link: Y.link }, position: "top-left" });
+  expect(task.solution).toEqual([
+    ["A", "Y", 2],
+    ["B", "Y", 1],
+  ]);
+  expect(task.positions.Y!.x).toBeCloseTo((fixed.x - box.x - canvasSettings(box.width, box.height).leftSideWidth) / canvasSettings(box.width, box.height).availableWidth, 2);
+  expect(task.positions.Y!.y).toBeCloseTo((fixed.y - box.y) / box.height, 2);
+
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(positionButton).toHaveText("top-left");
+  await expect(preview.locator("polygon")).toHaveCount(2);
+  expect((await fixedInPreview()).x).toBeLessThan(help.mappingCenterX);
+});
+
+/** The red pixels of the practice canvas around `p`: those of the fixed icon of `redTask`. */
+const redAround = (page: Page, p: XY, half: number) =>
+  pixelBox(page, "practiceMapping", { left: p.x - half, top: p.y - half, right: p.x + half, bottom: p.y + half }, "red");
+
+async function redTask(page: Page, position?: FixedPosition): Promise<PracticeTask> {
+  const task = ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: (await uploadMedia(page.request, "Y", "image", solidPng(40, 40))).link });
+  return position ? { ...task, fixedIcon: { ...task.fixedIcon, position } } : task;
+}
+
+test("participants get the fixed icon of a Practice task at the position the researcher chose (#270)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, await withTask(page.request, await redTask(page, "top-left")));
+  await toPractice(page, id);
+  const l = ownLayout(1280, 720, 2);
+  await expect.poll(() => redAround(page, l.fixedOn("top-left"), l.iconSize)).not.toBeNull();
+  expect(await redAround(page, l.fixed, l.iconSize)).toBeNull();
+
+  const a = { x: 600, y: 500 };
+  await place(page, l.icon(0), a);
+  await connect(page, l.arrow(2), a, l.fixedOn("top-left"));
+  await click(page, l.next);
+  await expect(page.locator('[data-screen="video"]')).toBeVisible();
+});
+
+test("a Practice task saved before the fixed icon position keeps its fixed icon at the right (#270)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, await withTask(page.request, await redTask(page)));
+  await toPractice(page, id);
+  const l = ownLayout(1280, 720, 2);
+  await expect.poll(() => redAround(page, l.fixed, l.iconSize)).not.toBeNull();
+  // Not "bottom-right": in the Practice task the centre row is at three quarters of the height, close to the bottom.
+  for (const position of ["top-left", "top-right", "bottom-left", "left-center", "center"] as const) {
+    expect(await redAround(page, l.fixedOn(position), l.iconSize / 2)).toBeNull();
+  }
+});
+
+test("with the fixed icon of a Practice task at the top right, the help image is at the top left so it doesn't cover it (#270)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, await withTask(page.request, await redTask(page, "top-right")));
+  await toPractice(page, id);
+  const l = ownLayout(1280, 720, 2);
+  const fixed = l.fixedOn("top-right");
+  await expect.poll(() => redAround(page, fixed, l.iconSize)).not.toBeNull();
+  const help = (await page.getByTestId("practice-help-image").boundingBox())!;
+  const cs = canvasSettings(1280, 720);
+  expect(help.x).toBeGreaterThanOrEqual(cs.leftSideWidth);
+  expect(help.x + help.width).toBeLessThan(fixed.x - l.iconSize / 2);
 });
 
 test("in the overview the researcher creates a Practice task, adds an icon after drawing without a crash, and duplicates the task (#26, #66)", async ({ page }) => {
@@ -264,6 +585,9 @@ test("in the overview the researcher creates a Practice task, adds an icon after
   await page.getByRole("link", { name: "Add new practice task" }).click();
   await expect(page.getByRole("heading", { name: "Create Practice Task" })).toBeVisible();
   await page.getByLabel("Name").fill("Fishing task");
+  // A new task starts with neutral arrows; the negative arrow below needs positive and negative arrows.
+  await expect(page.getByRole("checkbox", { name: "neutral" })).toBeChecked();
+  await page.getByRole("checkbox", { name: "positive and negative" }).check();
   await page.getByRole("button", { name: "Fixed icon of the practice task" }).click();
   await page.getByRole("menuitem", { name: "Y" }).click();
   await page.getByRole("button", { name: "Add icon" }).click();
@@ -275,7 +599,7 @@ test("in the overview the researcher creates a Practice task, adds an icon after
     await canvas.scrollIntoViewIfNeeded();
     await expect(canvas).toHaveAttribute("data-ready", "true");
     const box = (await canvas.locator("canvas.lower-canvas").boundingBox())!;
-    return ownLayout(box.width, box.height, nIcons, { x: box.x, y: box.y }, EDITOR_FLAGS);
+    return ownLayout(box.width, box.height, nIcons, { x: box.x, y: box.y }, SIGNED_FLAGS);
   };
   let l = await editorLayout(2);
   const a = l.area({ x: 0.3, y: 0.6 });
@@ -303,6 +627,7 @@ test("in the overview the researcher creates a Practice task, adds an icon after
     ["A", "Y", 2],
     ["C", "A", -1],
   ]);
+  expect(created.task.arrows).toEqual({ positiveArrows: true, negativeArrows: true, doubleHeadedArrows: false, weightedArrows: true });
 
   const table = page.getByRole("table", { name: "Practice Task Overview" });
   await table.getByRole("row").filter({ hasText: "Fishing task" }).getByRole("button", { name: "Duplicate practice task" }).click();
@@ -315,6 +640,87 @@ test("in the overview the researcher creates a Practice task, adds an icon after
   await expect(page.getByTestId("practice-help-preview").locator("polygon")).toHaveCount(2);
   expect((await tasks()).find((t) => t.name === "Fishing task (Copy)")!.task).toEqual(created.task);
   expect(errors).toEqual([]);
+});
+
+test("the researcher chooses the arrows of a Practice task, and participants get only those, also in a study with other arrows (#267)", async ({ page }) => {
+  await apiAccount(page.request);
+  const A = await uploadMedia(page.request, "A", "image", publicFile("/participant/images/A.png"));
+  const B = await uploadMedia(page.request, "B", "image", publicFile("/participant/images/B.png"));
+  const Y = await uploadMedia(page.request, "Y", "image", solidPng(40, 40));
+  const task: PracticeTask = {
+    ...ownTask({ A: A.link, B: B.link, Y: Y.link }),
+    solution: [["A", "Y", 0]],
+    arrows: { positiveArrows: true, negativeArrows: false, doubleHeadedArrows: true, weightedArrows: false },
+  };
+  const { id: taskId } = await savePracticeTask(page.request, task);
+
+  await page.goto(`${ADMIN}/practice/edit/${taskId}`);
+  await expect(page.getByText("Choose the same arrows as in the studies that use this task")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "neutral" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "positive and negative" })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "double-headed" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "weighted arrows" })).not.toBeChecked();
+  // Without double-headed arrows participants couldn't draw the solution; it is kept, so choosing them again brings it back.
+  const canvas = page.getByTestId("practice-solution-canvas");
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await page.getByRole("checkbox", { name: "double-headed" }).uncheck();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  const hidden = page.getByText("The solution has arrows that the chosen arrows don't offer");
+  await expect(hidden).toBeVisible();
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("The practice task solution uses an arrow that the practice task's arrow settings don't offer.", { exact: false })).toBeVisible();
+  await page.getByRole("checkbox", { name: "double-headed" }).check();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(hidden).toBeHidden();
+  await expect(page.getByTestId("practice-help-preview").locator("polygon")).not.toHaveCount(0);
+
+  // The study offers positive and negative weighted arrows without double-headed ones; the Practice task keeps its own.
+  const s = studySettings({ consentText: "", doubleHeadedArrows: false, weightedArrows: true });
+  const id = await createStudy(page.request, { ...s, practice: { ...s.practice, taskId } });
+  await toPractice(page, id);
+  for (const name of ["Arrow", "Double-headed arrow"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Negative arrow|strength|influence/ })).toHaveCount(0);
+
+  const flags: ArrowFlags = { usePositiveArrows: true, useNegativeArrows: false, useDoubleHeadedArrows: true, useWeightedArrows: false };
+  const l = ownLayout(1280, 720, 2, undefined, flags);
+  expect(l.arrowWeights).toEqual([1, 0]);
+  const a = { x: 450, y: 450 };
+  await place(page, l.icon(0), a);
+  await connect(page, l.arrow(0), a, l.fixed);
+  await click(page, l.next);
+  await expect(page.locator('[data-screen="video"]')).toBeVisible();
+
+  // Placing B on the canvas keeps an arrow the chosen arrows don't offer, so choosing them again brings it back.
+  await page.goto(`${ADMIN}/practice/edit/${taskId}`);
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await page.getByRole("checkbox", { name: "double-headed" }).uncheck();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(hidden).toBeVisible();
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.locator("canvas.lower-canvas").boundingBox())!;
+  const editor = ownLayout(box.width, box.height, 2, { x: box.x, y: box.y }, { ...flags, useDoubleHeadedArrows: false });
+  await place(page, editor.icon(1), editor.area({ x: 0.55, y: 0.9 }));
+  await expect(hidden).toBeVisible();
+  await page.getByRole("checkbox", { name: "double-headed" }).check();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(hidden).toBeHidden();
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("Practice task updated successfully.")).toBeVisible();
+  const stored = ((await (await page.request.get(`${API}/api/practice-tasks/${taskId}`)).json()) as PracticeTaskEntry).task;
+  expect(stored.solution).toEqual([["A", "Y", 0]]);
+  expect(stored.positions.B!.x).toBeCloseTo(0.55, 1);
+
+  // Deleting an icon of such an arrow deletes the arrow.
+  await page.goto(`${ADMIN}/practice/edit/${taskId}`);
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await page.getByRole("checkbox", { name: "double-headed" }).uncheck();
+  await expect(hidden).toBeVisible();
+  await page.getByRole("button", { name: "Delete practice icon 1" }).click();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(hidden).toBeHidden();
+  await page.getByRole("checkbox", { name: "double-headed" }).check();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(page.getByTestId("practice-help-preview").locator("polygon")).toHaveCount(0);
 });
 
 test("the image and audio menus of the Practice task editor show the media folders, as in Study creation", async ({ page }) => {
@@ -331,6 +737,42 @@ test("the image and audio menus of the Practice task editor show the media folde
   await menu.getByRole("menuitem", { name: "Icons" }).click();
   await page.getByRole("menuitem", { name: "food" }).click();
   await expect(page.getByRole("button", { name: "Fixed icon of the practice task" })).toHaveText(/food/);
+});
+
+test("the guiding texts of the Practice task editor have the font size of the other texts in the editor (#271, #282)", async ({ page }) => {
+  await apiAccount(page.request);
+  await page.goto(`${ADMIN}/practice/creation`);
+  const editor = page.getByRole("article", { name: "Practice Task" });
+  const fontSize = (text: string) => editor.getByText(text).evaluate((el) => getComputedStyle(el).fontSize);
+  const size = await fontSize("Participants use the practice task to learn how M-Tool works");
+  expect(size).toBe(await editor.getByText("Fixed icon?").evaluate((el) => getComputedStyle(el).fontSize));
+  expect(await fontSize("Upload an image first")).toBe(size);
+  expect(await fontSize("Participants get these arrows in the practice task")).toBe(size);
+  expect(await fontSize("Select to let participants choose an arrow strength")).toBe(size);
+  expect(await fontSize("Place the icons and draw the arrows of the solution")).toBe(size);
+  expect(await fontSize("Generated from the solution")).toBe(size);
+  expect(await fontSize("Optional. This icon is already on the canvas")).toBe(size);
+  expect(await fontSize("Choose the images for this practice task")).toBe(size);
+});
+
+test("the Practice task editor explains the steps, when a participant passes and the arrows, in the client's words (#282)", async ({ page }) => {
+  await apiAccount(page.request);
+  await page.goto(`${ADMIN}/practice/creation`);
+  const editor = page.getByRole("article", { name: "Practice Task" });
+  const box = editor.getByText("Create your own practice task").locator("xpath=../..");
+  await expect(box.getByRole("listitem")).toHaveText([
+    "Choose the icons. Select the images participants will work with. You can add an audio explanation to each one.",
+    "Draw the solution. Place the icons on the canvas and draw the arrows that make up the correct answer.",
+    "Check the help image. It is created from your solution, and participants can see it during the practice task.",
+    "Where they place the icons on the canvas does not matter.",
+    "Icons that are not part of the solution can stay in the left panel.",
+  ]);
+  await expect(box).toContainText("When does a participant pass?");
+  await expect(box).toContainText("Participants get the arrows you choose under Arrows and Arrow strength, whatever the study's arrow settings.");
+  await expect(editor).toContainText(
+    "Choose the images for this practice task from the images uploaded to your study. If you add an audio file, participants can play it to hear what the icon represents.",
+  );
+  await expect(editor).toContainText("Optional. This icon is already on the canvas when the practice task starts and cannot be removed.");
 });
 
 test("studies pick a saved Practice task, which can't be deleted while they use it", async ({ page }) => {

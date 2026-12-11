@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { ALL_ARROWS, arrowOffered, newPracticeTask, newStudy, practiceTaskError, studySettings, type PracticeTask } from "./study.ts";
+import {
+  ALL_ARROWS,
+  arrowOffered,
+  arrowsOfSolution,
+  barChartError,
+  barChartIncrementError,
+  barChartRangeError,
+  barChartZeroIncrementError,
+  fixedIconPosition,
+  newPracticeTask,
+  newStudy,
+  PRACTICE_FIXED_ICON_POSITION,
+  practiceTask,
+  practiceTaskError,
+  storedBarChartError,
+  studySettings,
+  type PracticeTask,
+} from "./study.ts";
 
 const neutral = { positiveArrows: true, negativeArrows: false, doubleHeadedArrows: false, weightedArrows: true };
 
@@ -51,6 +68,47 @@ describe("own Practice task", () => {
   it("accepts every arrow the canvas can draw for a saved task", () => {
     for (const w of [-3, -1, 0, 1, 3]) expect(practiceTaskError(ALL_ARROWS, task({ solution: [["fish", "sea", w]] }))).toBeNull();
   });
+
+  it("checks the solution against the task's own arrows, and a task without them against the study's (#267)", () => {
+    const signed = { ...neutral, negativeArrows: true };
+    expect(practiceTaskError(neutral, task({ solution: [["fish", "sea", -1]], arrows: signed }))).toBeNull();
+    expect(practiceTaskError(signed, task({ arrows: { ...neutral, weightedArrows: false } }))).toBe(
+      "The practice task solution uses an arrow that the practice task's arrow settings don't offer. Please change the arrows or draw the solution again.",
+    );
+    expect(practiceTaskError(neutral, task({ solution: [["fish", "sea", -1]] }))).toMatch(/the study's arrow settings/);
+  });
+
+  it("starts a new task with neutral arrows, and shows a task saved before #267 with the arrows its solution uses", () => {
+    expect(newPracticeTask().arrows).toEqual(neutral);
+    expect(arrowsOfSolution(task())).toEqual(neutral);
+    expect(arrowsOfSolution(task({ solution: [["fish", "sea", -1], ["boat", "sea", 0]] }))).toEqual({ ...neutral, negativeArrows: true, doubleHeadedArrows: true, weightedArrows: false });
+  });
+});
+
+describe("fixed icon position of a Practice task (#270)", () => {
+  it("is one of the positions of the Mapping screens, and a task saved before it keeps the fixed icon at the right", () => {
+    for (const position of fixedIconPosition.options) {
+      expect(practiceTask.parse(task({ fixedIcon: { name: "sea", image: { link: "/api/files/a/sea.png" }, position } })).fixedIcon.position).toBe(position);
+    }
+    expect(practiceTask.safeParse(task({ fixedIcon: { name: "sea", image: { link: "/api/files/a/sea.png" }, position: "middle" as never } })).success).toBe(false);
+    expect(practiceTask.parse(task()).fixedIcon.position).toBeUndefined();
+    expect(PRACTICE_FIXED_ICON_POSITION).toBe("right-center");
+  });
+});
+
+describe("bar chart axis start and end (#186)", () => {
+  it("can't be equal, as the chart would have no room for an icon; a study stored with equal ones still loads", () => {
+    const s = { ...newStudy(), topic: "Fish", introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
+    const barChart = { ...s.barChart!, title: "Catch", xTitle: "Year", yTitle: "Fish", xStart: 2020, xEnd: 2030, xStepSize: 2, yStart: 0, yEnd: 5, yStepSize: 1 };
+    const issue = (b: Partial<typeof barChart>) => studySettings.safeParse({ ...s, barChart: { ...barChart, ...b } }).error?.issues[0];
+    expect(barChartError(barChart)).toBeNull();
+    expect(barChartError({ ...barChart, yEnd: 0 })).toBe("Bar chart Y-axis start has to be smaller than Y-axis end.");
+    expect(barChartError({ ...barChart, xEnd: 2020 })).toBe("Bar chart X-axis start has to be smaller than X-axis end.");
+    expect(issue({})).toBeUndefined();
+    expect(issue({ yEnd: 0 })).toBeUndefined();
+    expect(issue({ xEnd: 2020 })).toBeUndefined();
+    expect(issue({ xEnd: 2018 })).toMatchObject({ path: ["barChart"], message: "Bar chart X-axis start has to be smaller than X-axis end." });
+  });
 });
 
 describe("FAQ", () => {
@@ -66,5 +124,42 @@ describe("FAQ", () => {
       expect(withFaq([{ question: "Why?", answer }]).error?.issues[0]).toMatchObject({ path: ["mapping2", "faq"], message: "Every FAQ of Mapping Screen 2 needs a question and an answer." });
     }
     expect(withFaq([{ question: "Why?", answer: "<p>&#65;</p>" }]).success).toBe(true);
+  });
+});
+
+describe("bar chart increment", () => {
+  const bars = { xStart: 2020, xEnd: 2030, xStepSize: 5, yStart: 0, yEnd: 10, yStepSize: 1 };
+
+  it("must divide the range of the axis evenly, with the start and end in the message", () => {
+    expect(barChartError(bars)).toBeNull();
+    expect(barChartError({ ...bars, xStepSize: 3 })).toBe("The X-axis increment must divide the range from X-axis start to X-axis end (2020 to 2030) evenly.");
+    expect(barChartError({ ...bars, yStart: 1, yStepSize: 4 })).toBe("The Y-axis increment must divide the range from Y-axis start to Y-axis end (1 to 10) evenly.");
+    expect(barChartIncrementError("X", -6, 6, 4)).toBeNull();
+    expect(barChartIncrementError("X", -6, 6, 5)).toBe("The X-axis increment must divide the range from X-axis start to X-axis end (-6 to 6) evenly.");
+  });
+
+  it("leaves a zero increment and a start after the end to their own messages", () => {
+    expect(barChartIncrementError("X", 0, 10, 0)).toBeNull();
+    expect(barChartIncrementError("X", 10, 3, 2)).toBeNull();
+    expect(barChartError({ ...bars, xEnd: 2010, xStepSize: 3 })).toBe("Bar chart X-axis start has to be smaller than X-axis end.");
+    expect(barChartZeroIncrementError("Y", 0)).toBe("Bar chart Y-axis increment has to be larger than zero.");
+    expect(barChartZeroIncrementError("Y", 1)).toBeNull();
+    expect(barChartRangeError("Y", 10, 3)).toBe("Bar chart Y-axis start has to be smaller than Y-axis end.");
+    expect(barChartRangeError("Y", 3, 3)).toBe("Bar chart Y-axis start has to be smaller than Y-axis end.");
+    expect(barChartRangeError("Y", 3, 4)).toBeNull();
+  });
+
+  it("is not checked in the settings of a stored study, apart from the checks it has always passed", () => {
+    expect(storedBarChartError({ ...bars, xStepSize: 3 })).toBeNull();
+    expect(storedBarChartError({ ...bars, yEnd: 0 })).toBeNull();
+    expect(storedBarChartError({ ...bars, yEnd: -1 })).toBe("Bar chart Y-axis start has to be smaller than Y-axis end.");
+    expect(storedBarChartError({ ...bars, xStepSize: 0 })).toBe("Bar chart X-axis increment has to be larger than zero.");
+  });
+
+  it("still loads from the settings of a stored study", () => {
+    const s = { ...newStudy(), topic: "Fish", introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
+    const barChart = { ...s.barChart!, title: "Catch", xTitle: "Year", yTitle: "Fish", ...bars, xStepSize: 3 };
+    expect(studySettings.safeParse({ ...s, barChart }).success).toBe(true);
+    expect(studySettings.safeParse({ ...s, barChart: { ...barChart, xStepSize: 5 } }).success).toBe(true);
   });
 });

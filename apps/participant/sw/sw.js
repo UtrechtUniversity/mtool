@@ -8,7 +8,9 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL)
-      .then((cache) => cache.addAll(PRECACHE))
+      // index.html has no Cache-Control, so the browser's cache may still hold the one of the previous
+      // deploy; "no-cache" asks the server whether it changed.
+      .then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "no-cache" }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -36,10 +38,11 @@ self.addEventListener("fetch", (event) => {
 
 // Pages come from the network while it answers within a few seconds, otherwise from the app
 // shell; the client-side router then shows the page or a message that it is not available offline.
+// Asked with "no-cache", so the first load after a deploy gets the new page and its new files (#191).
 async function page(request) {
   const shell = () => caches.match("/index.html", { cacheName: SHELL });
   try {
-    const response = await Promise.race([fetch(request), new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000))]);
+    const response = await Promise.race([fetch(request, { cache: "no-cache" }), new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000))]);
     if (response.ok || response.status === 404) return response;
     return (await shell()) ?? response;
   } catch {

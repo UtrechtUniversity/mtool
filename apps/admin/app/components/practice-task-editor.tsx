@@ -1,12 +1,12 @@
 import cancelIcon from "@material-symbols/svg-400/outlined/cancel.svg";
-import { canvasSettings, MappingCanvas, practiceHelpSvg, relativeToMappingArea, type ArrowFlags, type MappingSnapshot } from "@mtool/mapping";
-import type { MediaEntry, MediaFolder, PracticeTask } from "@mtool/schemas";
+import { canvasSettings, MappingCanvas, PRACTICE_HELP_WINDOW, practiceHelpSvg, relativeToMappingArea, type ArrowFlags, type MappingSnapshot } from "@mtool/mapping";
+import { arrowOffered, arrowsOfSolution, fixedIconPosition, PRACTICE_FIXED_ICON_POSITION, type MediaEntry, type MediaFolder, type PracticeTask } from "@mtool/schemas";
 import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
 import { Label } from "@mtool/ui/components/label";
 import { useEffect, useRef, useState } from "react";
 import { Dropdown } from "./dropdown";
-import { Field } from "./fields";
+import { Checkbox, Field } from "./fields";
 import { mediaItems } from "./media-folders";
 import { InfoBox, Section, Title } from "./layout";
 
@@ -28,15 +28,32 @@ function renamed(t: PracticeTask, from: string, to: string): PracticeTask {
   };
 }
 
-/** Where the icons are and the drawn arrows, to store in the task. */
-function drawingOf(canvas: MappingCanvas): Pick<PracticeTask, "positions" | "solution"> {
+/**
+ * Where the icons are and the drawn arrows, to store in the task. Arrows of `t` that the canvas doesn't offer are not drawn,
+ * so they are kept while their icons stay on the canvas and no drawn arrow joins the same icons.
+ */
+function drawingOf(canvas: MappingCanvas, arrows: ArrowFlags, t: PracticeTask): Pick<PracticeTask, "positions" | "solution"> {
   const layout = canvas.layout();
   const cs = canvasSettings(layout.width, layout.height);
   const placed = layout.icons.filter((i) => i.fixed || i.x > cs.leftSideWidth);
-  return { positions: Object.fromEntries(placed.map((i) => [i.name, relativeToMappingArea(cs, i)])), solution: canvas.result() };
+  const positions = Object.fromEntries(placed.map((i) => [i.name, relativeToMappingArea(cs, i)]));
+  const drawn = canvas.result();
+  const joined = new Set(drawn.flatMap(([a, b]) => [`${a}\u0000${b}`, `${b}\u0000${a}`]));
+  const hidden = t.solution.filter(([a, b, w]) => !arrowOffered(settingsOf(arrows), w) && positions[a] && positions[b] && !joined.has(`${a}\u0000${b}`));
+  return { positions, solution: [...drawn, ...hidden] };
 }
 
-/** The stored task as a snapshot of this canvas; arrows of icons no longer in the task are left out. */
+const settingsOf = (f: ArrowFlags) => ({
+  positiveArrows: f.usePositiveArrows,
+  negativeArrows: f.useNegativeArrows,
+  doubleHeadedArrows: f.useDoubleHeadedArrows,
+  weightedArrows: f.useWeightedArrows,
+});
+
+/**
+ * The stored task as a snapshot of this canvas; arrows of icons no longer in the task are left out. The fixed icon stays
+ * at its position, where participants get it, so the help image shows it there too (#270).
+ */
 function snapshotOf(t: PracticeTask, canvas: MappingCanvas): MappingSnapshot {
   const { width, height } = canvas.layout();
   const cs = canvasSettings(width, height);
@@ -45,7 +62,7 @@ function snapshotOf(t: PracticeTask, canvas: MappingCanvas): MappingSnapshot {
     width,
     height,
     icons: names.map((n) => {
-      const p = t.positions[n];
+      const p = t.fixedIcon.image.link && n === t.fixedIcon.name ? undefined : t.positions[n];
       return p ? { x: cs.leftSideWidth + p.x * cs.availableWidth, y: p.y * cs.h } : null;
     }),
     connections: t.solution.flatMap(([from, to, weight]) => {
@@ -79,16 +96,20 @@ function SolutionCanvas({ task, arrows, onChange }: { task: PracticeTask; arrows
     el.replaceChildren(canvasEl);
     delete el.dataset.ready;
     let alive = true;
-    const store = () => alive && update.current((t) => ({ ...t, ...drawingOf(canvas) }));
-    const size = () => ({ width: el.clientWidth, height: Math.round((el.clientWidth * 9) / 16) });
+    // The canvas reports each icon and arrow it restores; storing those halfway states would drop arrows it hasn't restored yet.
+    let restoring = true;
+    const store = () => alive && !restoring && update.current((t) => ({ ...t, ...drawingOf(canvas, arrows, t) }));
+    // The ratio of the help image, so the drawing area shows the solution as participants see it there (#283).
+    const size = () => ({ width: el.clientWidth, height: Math.round((el.clientWidth * PRACTICE_HELP_WINDOW.height) / PRACTICE_HELP_WINDOW.width) });
     const canvas: MappingCanvas = new MappingCanvas(canvasEl, {
       ...size(),
       mappingType: "practiceMapping",
       icons: icons.map((i) => ({ name: i.name, image: i.image.link, audio: i.audio?.link ?? "" })),
       fixedIcon: fixedIcon.image.link,
       fixedIconName: fixedIcon.name,
-      fixedIconPosition: "right-center",
-      fixedIconMovable: true,
+      fixedIconPosition: fixedIcon.position ?? PRACTICE_FIXED_ICON_POSITION,
+      // Participants get the fixed icon at its position, so moving it here would make the help image show it elsewhere (#270).
+      fixedIconMovable: false,
       ownPractice: true,
       arrows,
       showPrevious: false,
@@ -104,10 +125,10 @@ function SolutionCanvas({ task, arrows, onChange }: { task: PracticeTask; arrows
     canvas.ready
       .then(async () => {
         const snapshot = snapshotOf(latest.current, canvas);
-        if (snapshot.icons.length === canvas.layout().icons.length) {
-          await canvas.restore(snapshot);
-          store();
-        }
+        const fits = snapshot.icons.length === canvas.layout().icons.length;
+        if (fits) await canvas.restore(snapshot);
+        restoring = false;
+        if (fits) store();
         // Until then the stored solution can still replace what is drawn, so the e2e tests wait for this.
         if (alive) el.dataset.ready = "true";
       })
@@ -133,20 +154,19 @@ function SolutionCanvas({ task, arrows, onChange }: { task: PracticeTask; arrows
   );
 }
 
-/** Practice task editor (#26, #66): the icons, the fixed icon and the expected solution of a saved Practice task. */
-export function PracticeTaskEditor({
-  task,
-  arrows,
-  media,
-  folders,
-  onChange,
-}: {
-  task: PracticeTask;
-  arrows: ArrowFlags;
-  media: MediaEntry[];
-  folders: MediaFolder[];
-  onChange: TaskUpdate;
-}) {
+/** Practice task editor (#26, #66): the arrows, the icons, the fixed icon and the expected solution of a saved Practice task. */
+export function PracticeTaskEditor({ task, media, folders, onChange }: { task: PracticeTask; media: MediaEntry[]; folders: MediaFolder[]; onChange: TaskUpdate }) {
+  // A task saved before #267 offers the study's arrows until the researcher chooses some; until then it shows the arrows its solution had when loaded.
+  const [shown] = useState(() => arrowsOfSolution(task));
+  const settings = task.arrows ?? shown;
+  const setArrows = (patch: Partial<typeof settings>) => onChange((t) => ({ ...t, arrows: { ...(t.arrows ?? shown), ...patch } }));
+  const signed = settings.positiveArrows && settings.negativeArrows;
+  const arrows: ArrowFlags = {
+    usePositiveArrows: settings.positiveArrows,
+    useNegativeArrows: settings.negativeArrows,
+    useDoubleHeadedArrows: settings.doubleHeadedArrows,
+    useWeightedArrows: settings.weightedArrows,
+  };
   const images = media.filter((m) => m.type === "image");
   const audios = media.filter((m) => m.type === "audio");
   const nameOf = (link: string) => media.find((m) => m.link === link)?.name;
@@ -154,6 +174,8 @@ export function PracticeTaskEditor({
     onChange((t) => ({ ...renamed(t, t.icons[i]?.name ?? "", icon.name), icons: t.icons.map((x, j) => (j === i ? icon : x)) }));
   // Icons are named after their image, so each image can be used once.
   const unused = images.filter((m) => !factorNames(task).includes(m.name));
+  // An image of another icon would give two icons one name: the canvas then puts both where that name is placed.
+  const choices = (own: string) => images.filter((m) => m.name === own || !factorNames(task).includes(m.name));
   const addIcon = () =>
     onChange((t) => {
       const image = images.find((m) => !factorNames(t).includes(m.name));
@@ -164,24 +186,72 @@ export function PracticeTaskEditor({
     <article className="mb-6 rounded-md bg-secondary px-6 py-5" aria-label="Practice Task">
       <Title className="text-xl">Practice Task</Title>
       <InfoBox>
-        Choose the icons from your images, put them on the canvas below and draw the solution. A study can only use the task when its arrow settings offer every
-        arrow of the solution. Participants pass when they draw exactly
-        these arrows, in the same direction and with the same strength; where they put the icons does not matter, and icons the solution doesn&apos;t use may stay
-        in the left panel.
+        <p>
+          <strong>Create your own practice task</strong>
+        </p>
+        <p>
+          Participants use the practice task to learn how M-Tool works before the main task. Instead of the standard practice task, you can build your own, using
+          icons and audio from your study. This takes three steps:
+        </p>
+        <ol className="mb-4 list-decimal pl-6">
+          <li>Choose the icons. Select the images participants will work with. You can add an audio explanation to each one.</li>
+          <li>Draw the solution. Place the icons on the canvas and draw the arrows that make up the correct answer.</li>
+          <li>Check the help image. It is created from your solution, and participants can see it during the practice task.</li>
+        </ol>
+        <p>
+          <strong>When does a participant pass?</strong>
+        </p>
+        <p>
+          A participant passes when they draw exactly the same arrows as your solution: between the same icons, in the same direction and with the same strength.
+        </p>
+        <ul className="mb-4 list-disc pl-6">
+          <li>Where they place the icons on the canvas does not matter.</li>
+          <li>Icons that are not part of the solution can stay in the left panel.</li>
+        </ul>
+        <p>
+          <strong>Check the practice task&apos;s arrow settings.</strong> Participants get the arrows you choose under Arrows and Arrow strength, whatever the
+          study&apos;s arrow settings. Your solution can only use these arrows: for example, a strong positive arrow (+++) needs weighted arrows.
+        </p>
       </InfoBox>
-      <Field label="Fixed icon?">
+      <Field
+        label="Arrows"
+        helpClassName="text-base"
+        help="Participants get these arrows in the practice task. Choose the same arrows as in the studies that use this task, so participants practise with the arrows they will use."
+      >
+        {/* As in the study settings, "neutral" and "positive and negative" exclude each other. */}
+        <Checkbox label="neutral" checked={!signed} onChange={() => setArrows({ positiveArrows: true, negativeArrows: false })} />
+        <Checkbox label="positive and negative" checked={signed} onChange={(on) => setArrows({ positiveArrows: true, negativeArrows: on })} />
+        <Checkbox label="double-headed" checked={settings.doubleHeadedArrows} onChange={(doubleHeadedArrows) => setArrows({ doubleHeadedArrows })} />
+      </Field>
+      <Field label="Arrow strength" helpClassName="text-base" help="Select to let participants choose an arrow strength of 1, 2 or 3. Otherwise every arrow has strength 1, or -1 for a negative arrow.">
+        <Checkbox label="weighted arrows" checked={settings.weightedArrows} onChange={(weightedArrows) => setArrows({ weightedArrows })} />
+      </Field>
+      <Field label="Fixed icon?" helpClassName="text-base" help="Optional. This icon is already on the canvas when the practice task starts and cannot be removed.">
         <Dropdown
           ariaLabel="Fixed icon of the practice task"
           label={task.fixedIcon.image.link ? (nameOf(task.fixedIcon.image.link) ?? "None") : "None"}
           items={[
-            { key: "none", label: "None", onSelect: () => onChange((t) => ({ ...t, fixedIcon: { name: "", image: { link: "" } } })) },
-            ...mediaItems(images, folders, (m) => onChange((t) => ({ ...renamed(t, t.fixedIcon.name, m.name), fixedIcon: { name: m.name, image: { link: m.link } } }))),
+            { key: "none", label: "None", onSelect: () => onChange((t) => ({ ...t, fixedIcon: { ...t.fixedIcon, name: "", image: { link: "" } } })) },
+            ...mediaItems(choices(task.fixedIcon.name), folders, (m) =>
+              onChange((t) => ({ ...renamed(t, t.fixedIcon.name, m.name), fixedIcon: { ...t.fixedIcon, name: m.name, image: { link: m.link } } })),
+            ),
           ]}
+        />
+      </Field>
+      <Field label="Fixed icon position?" helpClassName="text-base" help="Where the fixed icon is when the practice task starts, as on the Mapping screens.">
+        <Dropdown
+          ariaLabel="Fixed icon position of the practice task"
+          label={task.fixedIcon.position ?? PRACTICE_FIXED_ICON_POSITION}
+          items={fixedIconPosition.options.map((p) => ({ key: p, label: p, onSelect: () => onChange((t) => ({ ...t, fixedIcon: { ...t.fixedIcon, position: p } })) }))}
         />
       </Field>
       <div className={iconRow}>
         <Label className="col-span-5 font-bold text-heading">Image file</Label>
         <Label className="col-span-5 font-bold text-heading">Audio explanation (optional)</Label>
+        <p className="col-span-10 text-base">
+          Choose the images for this practice task from the images uploaded to your study. If you add an audio file, participants can play it to hear what the icon
+          represents.
+        </p>
       </div>
       {task.icons.map((icon, i) => (
         <div className={iconRow} key={i} aria-label={`Icon ${i + 1} of the practice task`} role="group">
@@ -189,7 +259,7 @@ export function PracticeTaskEditor({
             <Dropdown
               ariaLabel={`Image of practice icon ${i + 1}`}
               label={nameOf(icon.image.link) ?? "None"}
-              items={mediaItems(images, folders, (m) => setIcon(i, { ...icon, image: { link: m.link }, name: m.name }))}
+              items={mediaItems(choices(icon.name), folders, (m) => setIcon(i, { ...icon, image: { link: m.link }, name: m.name }))}
             />
           </div>
           <div className="col-span-5">
@@ -219,13 +289,18 @@ export function PracticeTaskEditor({
         <Button type="button" size="sm" disabled={unused.length === 0} onClick={addIcon}>
           Add icon
         </Button>
-        {images.length === 0 && <p className="text-xs">Upload an image first; the practice task uses your own images.</p>}
-        {images.length > 0 && unused.length === 0 && <p className="text-xs">Every image is in use. Upload another image to add an icon.</p>}
+        {images.length === 0 && <p className="text-base">Upload an image first; the practice task uses your own images.</p>}
+        {images.length > 0 && unused.length === 0 && <p className="text-base">Every image is in use. Upload another image to add an icon.</p>}
       </Section>
-      <Field label="Solution" help="Place the icons and draw the arrows of the solution, as participants do. Use the bin to remove an arrow or an icon.">
+      <Field label="Solution" helpClassName="text-base" help="Place the icons and draw the arrows of the solution, as participants do. Use the bin to remove an arrow or an icon.">
         <SolutionCanvas task={task} arrows={arrows} onChange={onChange} />
+        {task.solution.some(([, , w]) => !arrowOffered(settings, w)) && (
+          <p className="mt-2 text-sm text-destructive" role="alert">
+            The solution has arrows that the chosen arrows don&apos;t offer, so they are not shown here. Choose those arrows again, or draw the solution again.
+          </p>
+        )}
       </Field>
-      <Field label="Help image" help="Generated from the solution. Participants see it at the top right of the practice task and can enlarge it with a click.">
+      <Field label="Help image" helpClassName="text-base" help="Generated from the solution. Participants see it at the top right of the practice task, or at the top left with the fixed icon at the top right, and can enlarge it with a click.">
         <div
           className="w-[300px] rounded-md border bg-white [&_svg]:block [&_svg]:w-full"
           data-testid="practice-help-preview"

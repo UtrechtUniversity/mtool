@@ -10,8 +10,9 @@ import { Await, Link, useRevalidator } from "react-router";
 import { ActionButton } from "../components/action-button";
 import { Container, Section, Title } from "../components/layout";
 import { Modal } from "../components/modal";
-import { dateString, SortableTable } from "../components/sortable-table";
+import { dateString, dateTimeString, SortableTable } from "../components/sortable-table";
 import { api, errorMessage, loadError } from "../lib/api";
+import { sessionLines } from "../lib/sessions";
 import { setError, setMessage } from "../lib/store";
 import type { Route } from "./+types/study-overview";
 
@@ -99,8 +100,11 @@ function Studies({ studies }: { studies: Study[] }) {
           { name: "Name", value: (s) => s.settings.topic, sortable: true },
           { name: "Description", value: (s) => s.settings.description, sortable: true },
           { name: "Created at", value: (s) => dateString(s.createdAt), sortable: true, width: "175px" },
+          { name: "Updated at", value: (s) => dateTimeString(s.updatedAt), sortValue: (s) => s.updatedAt, sortable: true, width: "190px" },
           {
             name: "Actions",
+            // Room for all five buttons, now that two date columns share the width with Name and Description.
+            width: "310px",
             cell: (s) => (
               <div className="flex -space-x-px">
                 <ActionButton icon={editIcon} tooltip="Edit study" to={`/study/edit/${s.id}`} />
@@ -181,11 +185,12 @@ function Studies({ studies }: { studies: Study[] }) {
           </p>
           {csvStudy.sessions && (
             <p id="study-sessions">
-              {csvStudy.sessions.total} {csvStudy.sessions.total === 1 ? "session" : "sessions"}, of which {csvStudy.sessions.incomplete} incomplete. Incomplete
-              sessions stopped before the end of the study and have &quot;no&quot; in the Completed column.
-              {csvStudy.sessions.lastFinishedAt && (
-                <> The last session was submitted on {new Date(csvStudy.sessions.lastFinishedAt).toLocaleString()}; the Finished_At column has the time of each session.</>
-              )}
+              {sessionLines(csvStudy.sessions).map((line, i) => (
+                <span key={line}>
+                  {i > 0 && <br />}
+                  {line}
+                </span>
+              ))}
             </p>
           )}
         </Modal>

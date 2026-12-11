@@ -1,6 +1,6 @@
 import { DEFAULT_MEDIA, type StudySettings } from "@mtool/schemas";
 import { expect, test } from "@playwright/test";
-import { barChartLayout, click, connect, createStudy, exportRows, layout, place, studySettings, submit, waitForCanvas } from "./canvas";
+import { barChartLayout, click, connect, createStudy, drag, exportRows, layout, place, studySettings, submit, waitForCanvas } from "./canvas";
 import { ADMIN, API, apiAccount, PARTICIPANT, uiLogin } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
@@ -47,7 +47,7 @@ test("the model is saved while the participant works, retried when it fails, and
   failing = false;
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
   let rows = await exportRows(page.request, id, (r) => expect(mappingRows(r)).toHaveLength(1));
-  expect(mappingRows(rows)[0]).toMatch(/,A,Y,2,no,no,no,$/);
+  expect(mappingRows(rows)[0]).toMatch(/,A,Y,2,no,$/);
 
   // Without pressing Next, a second arrow is saved too, and closing the tab keeps the model.
   await connect(page, l.arrow(-1), b, a);
@@ -75,7 +75,7 @@ test("a participant who reloads the page continues with their saved model (#183)
   await click(page, l.next);
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "barChartDrawing");
-  const { ax } = barChartLayout(page, 2, 2);
+  const { ax } = barChartLayout(page, 2, 3);
   await click(page, { x: ax.iconXCenters[0]!, y: ax.iconYCenters[0]! });
   await exportRows(page.request, id, (r) => expect(barRows(r)).toEqual(["1,1", "2,0"]));
   await page.goBack();
@@ -109,7 +109,7 @@ test("a participant who finishes the study is marked as completed", async ({ pag
   await click(page, l.next);
   await submit(page);
   await expect(page.getByText("Thank you for taking part")).toBeVisible();
-  const rows = await exportRows(page.request, id, (r) => expect(mappingRows(r)[0]).toMatch(/,yes,no,no,[^,]+ UTC \d{4}$/));
+  const rows = await exportRows(page.request, id, (r) => expect(mappingRows(r)[0]).toMatch(/,yes,[^,]+ UTC \d{4}$/));
   expect(mappingRows(rows)).toHaveLength(1);
 });
 
@@ -126,14 +126,14 @@ test("deleting an arrow and changing the bar chart are saved without pressing Ne
   await connect(page, l.arrow(2), a, l.fixed);
   await exportRows(page.request, id, (r) => expect(mappingRows(r)).toHaveLength(1));
 
-  await click(page, { x: (a.x + l.fixed.x) / 2, y: (a.y + l.fixed.y) / 2 });
   await click(page, l.bin);
+  await click(page, { x: (a.x + l.fixed.x) / 2, y: (a.y + l.fixed.y) / 2 });
   await exportRows(page.request, id, (r) => expect(mappingRows(r)).toHaveLength(0));
 
   await click(page, l.next);
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "barChartDrawing");
-  const { ax } = barChartLayout(page, 2, 2);
+  const { ax } = barChartLayout(page, 2, 3);
   await click(page, { x: ax.iconXCenters[0]!, y: ax.iconYCenters[0]! });
   await click(page, { x: ax.iconXCenters[0]!, y: ax.iconYCenters[1]! });
   await exportRows(page.request, id, (r) => expect(barRows(r)).toEqual(["1,2", "2,0"]));
@@ -145,19 +145,26 @@ test("the study overview shows how many sessions are incomplete", async ({ page 
   await uiLogin(page);
   const id = await createStudy(page.request, studySettings({ topic: "Autosave counts" }));
   const post = (session: object) => page.request.post(`${API}/api/session-data`, { data: { studyId: id, session } });
-  await post({ id: "finished", startedAt: new Date().toISOString(), duration: 60, finishedAt: new Date().toISOString() });
-  await post({ id: "stopped", startedAt: new Date().toISOString() });
+  const dialog = page.getByRole("dialog", { name: "Study download" });
+  const open = () => page.getByRole("row", { name: /Autosave counts/ }).getByRole("button", { name: "Download study data" }).click();
+  const close = () => dialog.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.goto(`${ADMIN}/study/overview`);
-  await page.getByRole("row", { name: /Autosave counts/ }).getByRole("button", { name: "Download study data" }).click();
-  await expect(page.getByRole("dialog", { name: "Study download" })).toContainText("2 sessions, of which 1 incomplete");
-  await expect(page.getByRole("dialog", { name: "Study download" })).toContainText("The last session was submitted on");
+  await open();
+  await expect(dialog.locator("#study-sessions")).toHaveText("Completed sessions: 0Incomplete sessions: 0Last session: none");
+  await close();
+
+  await post({ id: "finished", startedAt: new Date().toISOString(), duration: 60, finishedAt: new Date().toISOString() });
+  await post({ id: "stopped", startedAt: new Date().toISOString() });
+  await open();
+  await expect(dialog.locator("#study-sessions")).toHaveText(/^Completed sessions: 1Incomplete sessions: 1Last session: \d{2}-\d{2}-\d{4} \d{2}:\d{2}$/);
 
   // A session that arrives while the overview is open is counted without reloading the page.
-  await page.getByRole("dialog", { name: "Study download" }).getByRole("button", { name: "Close", exact: true }).click();
+  await close();
   await post({ id: "later", startedAt: new Date().toISOString(), duration: 30 });
-  await page.getByRole("row", { name: /Autosave counts/ }).getByRole("button", { name: "Download study data" }).click();
-  await expect(page.getByRole("dialog", { name: "Study download" })).toContainText("3 sessions, of which 1 incomplete");
+  await open();
+  await expect(dialog).toContainText("Completed sessions: 2");
+  await expect(dialog).toContainText("Incomplete sessions: 1");
 });
 
 // Event Timing (the measure behind Interaction to Next Paint) only exists in Chromium.
@@ -197,7 +204,7 @@ test("drawing responds within 100 ms while uploads are in flight", async ({ page
     await page.waitForTimeout(1000);
   }
   // Move an icon while its arrows are being uploaded.
-  await place(page, spots[0]!, { x: 600, y: 250 });
+  await drag(page, spots[0]!, { x: 600, y: 250 });
 
   expect(uploads).toBeGreaterThan(1);
   const slowest = await page.evaluate(() => (window as unknown as { slowest: number }).slowest);

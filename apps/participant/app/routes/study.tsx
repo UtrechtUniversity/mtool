@@ -13,8 +13,10 @@ import {
   firstStep,
   fixedIconName,
   isCanvasStep,
+  LARGE_CANVAS,
   MappingCanvas,
   nextStep,
+  NO_ZOOM,
   preloadImages,
   PRACTICE_FIXED_ICON,
   PRACTICE_ICONS,
@@ -32,11 +34,22 @@ import {
   type MappingSnapshot,
   type Step,
   type VideoStep,
+  type View,
   ZOOM_MAX,
-  ZOOM_MIN,
   zoomButtonPlaces,
+  zoomMin,
 } from "@mtool/mapping";
-import { absoluteUrl, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, type ParticipantStudy, type SessionData } from "@mtool/schemas";
+import {
+  absoluteUrl,
+  buttonLabelsWithDefaults,
+  DEFAULT_DIRECTION_ERROR_MESSAGE,
+  DEFAULT_MEDIA,
+  DEFAULT_PATH_ERROR_MESSAGE,
+  DEFAULT_PRACTICE_FAIL_TEXT,
+  PRACTICE_FIXED_ICON_POSITION,
+  type ParticipantStudy,
+  type SessionData,
+} from "@mtool/schemas";
 import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@mtool/ui/components/dialog";
@@ -113,7 +126,7 @@ const resultField = { mapping1: "mapping1Result", mapping2: "mapping2Result", ba
 export default function Study({ loaderData }: Route.ComponentProps) {
   const { study, unreachable } = loaderData;
   if (!study) return <Message text={unreachable ? NOT_OFFLINE : "No study with given ID!"} />;
-  return <StudyRunner study={study} />;
+  return <StudyRunner key={study.id} study={study} />;
 }
 
 export const NOT_OFFLINE = "This page is not available offline. Please connect to the internet and try again.";
@@ -155,6 +168,29 @@ const videoUrl = (s: ParticipantStudy, step: VideoStep) =>
     mapping2Instructions: s.mapping2?.video,
     barChartInstructions: s.barChart?.video,
   })[step] ?? "";
+
+/**
+ * A video that reaches the browser without byte ranges, e.g. through a proxy or virus scanner that
+ * drops them, can't be moved forward in Chrome, not even within the loaded part (#262). From memory it can.
+ */
+async function makeSeekable(video: HTMLVideoElement) {
+  const { seekable, duration } = video;
+  const src = video.currentSrc;
+  if (!Number.isFinite(duration) || src.startsWith("blob:") || (seekable.length > 0 && seekable.end(seekable.length - 1) >= duration - 0.5)) return;
+  try {
+    const response = await fetch(src);
+    if (!response.ok) return;
+    const blob = await response.blob();
+    // A video that ended has moved the participant on; setting its place again would end it a second time.
+    if (video.currentSrc !== src || video.ended) return;
+    const { currentTime, paused } = video;
+    video.src = URL.createObjectURL(blob);
+    video.currentTime = currentTime;
+    if (!paused) void video.play().catch(() => undefined);
+  } catch {
+    // A video on another site that refuses the request keeps playing as it was.
+  }
+}
 
 const screenAudio = (s: ParticipantStudy, step: CanvasStep) =>
   ({ practiceMapping: s.practice.audio, mapping1: s.mapping1?.audio, mapping2: s.mapping2?.audio, barChartDrawing: s.barChart?.audio })[step] ?? "";
@@ -201,6 +237,7 @@ function resultOf(canvas: MappingCanvas | BarChartCanvas | undefined, start = ne
  */
 export function StudyRunner({ study, offline = false }: { study: ParticipantStudy; offline?: boolean }) {
   const flow = flowOf(study);
+  const labelTexts = buttonLabelsWithDefaults(study.buttonLabels);
   const [screen, setScreen] = useState<Screen>("menu");
   const [videoStep, setVideoStep] = useState<VideoStep>("introduction");
   const [userId, setUserId] = useState("");
@@ -210,11 +247,19 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   const screenRef = useRef<Screen>("menu");
   const [audioOn, setAudioOn] = useState(false);
   const audioOnRef = useRef(false);
+  // Turned off with the sound button, now or earlier in the session: only then replay, the icon names and the feedback sounds are silent (#295).
+  const mutedByParticipant = useRef(false);
   const [windowSize, setWindowSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const navigate = useNavigate();
-  const { hash } = useLocation();
+  const { hash, pathname, search } = useLocation();
   const place = useRef<Place>(placeOf(hash));
   const submitted = useRef(false);
+  // Set while the browser goes back for the app's previous button: the step it left, and the timer for when it doesn't.
+  const goingBack = useRef<{ from: Step; timer: ReturnType<typeof setTimeout> }>(null);
+  // The browser didn't go back for the previous button, so the next click on it adds an entry instead.
+  const backFailed = useRef(false);
+  // The history state of the entry of the current place.
+  const entry = useRef(window.history.state?.usr);
   const [submitStep, setSubmitStep] = useState<ResultStep | null>(null);
   const [practiceWarning, setPracticeWarning] = useState(false);
   // The message of the direction check (#36), shown in the same pop-up as the practice warning.
@@ -226,7 +271,8 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   const [iconLabels, setIconLabels] = useState<Partial<Record<Screen, IconLabel[]>>>({});
   const [buttonLabels, setButtonLabels] = useState<Partial<Record<Screen, ButtonLabel[]>>>({});
   const [newConceptBoxes, setNewConceptBoxes] = useState<Partial<Record<Screen, Box>>>({});
-  const [zooms, setZooms] = useState<Partial<Record<Screen, number>>>({});
+  const [zooms, setZooms] = useState<Partial<Record<Screen, View>>>({});
+  const [practiceView, setPracticeView] = useState<View>(NO_ZOOM);
   // A concept added before the icons and a saved model are in place would take their names and order.
   const [readyScreens, setReadyScreens] = useState<Partial<Record<Screen, true>>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -264,6 +310,28 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
 
   // The browser's back or forward button changed the hash.
   const followHistory = useEffectEvent((target: Place) => {
+    const from = screen;
+    const leave = () => {
+      if (from === "practiceMapping" || from === "mapping1" || from === "mapping2" || from === "barChartDrawing") {
+        leaveCanvas(from);
+        if (from !== "practiceMapping") autosave.current?.change(from);
+        autosave.current?.flush();
+      }
+    };
+    // Leaving the study: this runner stays mounted while the next page loads and must not navigate.
+    if (window.location.pathname !== pathname || window.location.search !== search) {
+      leave();
+      return;
+    }
+    const back = goingBack.current?.from;
+    stopGoingBack();
+    backFailed.current = false;
+    // The previous button landed on an entry that isn't the previous step, e.g. a second entry of this screen
+    // left by a corrected address: carry on from this entry, so one click always leads to the previous step.
+    if (back && !submitted.current && target !== previousStep(flow, back)) {
+      goBack(back);
+      return;
+    }
     if (target === place.current) return;
     setSubmitStep(null);
     if (submitted.current) {
@@ -272,22 +340,23 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       return;
     }
     if (!reachable(target)) {
-      void navigate({ search: window.location.search, hash: hashOf(place.current) }, { replace: true });
+      void navigate({ search: window.location.search, hash: hashOf(place.current) }, { replace: true, state: entry.current });
       return;
     }
-    const from = screen;
-    if (from === "practiceMapping" || from === "mapping1" || from === "mapping2" || from === "barChartDrawing") {
-      leaveCanvas(from);
-      if (from !== "practiceMapping") autosave.current?.change(from);
-      autosave.current?.flush();
-    }
+    leave();
     place.current = target;
+    entry.current = window.history.state?.usr;
     if (target === "menu" || target === "consent" || target === "decline") showScreen(target);
     else displayStep(target);
   });
 
-  // Before the start, so the first run sees the hash the page was opened with.
-  useEffect(() => followHistory(placeOf(hash)), [hash]);
+  // From the browser's event rather than the router's location: going back right after the app went
+  // forward can leave the router's rendered hash unchanged, so the screen would not follow (#266).
+  useEffect(() => {
+    const pop = () => followHistory(placeOf(window.location.hash));
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
 
   useEffect(() => {
     if (started.current) return;
@@ -307,7 +376,9 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       else if (s) savedModels.current = loadModels(study.id, s.userId);
       // The choice belongs to the participant who made it, not to the next one in this tab.
       if (s?.isNew) clearAudioChoice(study.id);
-      const on = loadAudioChoice(study.id) ?? !!study.instructionAudio;
+      const choice = loadAudioChoice(study.id);
+      mutedByParticipant.current = choice === false;
+      const on = choice ?? !!study.instructionAudio;
       audioOnRef.current = on;
       setAudioOn(on);
       resume(done ?? s?.userId ?? "", done !== null, s?.isNew ?? false);
@@ -368,8 +439,19 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     });
   }
 
+  // Replay and the icon names: silent while the participant has turned the sound off (#295). Off only
+  // because the browser blocked autoplay or the study doesn't play it automatically, a click plays it and
+  // turns the sound on, so the button shows what is heard.
+  function playOnRequest(src: string) {
+    if (!src || mutedByParticipant.current) return;
+    void playAudio(src).then((ok) => {
+      if (ok && !audioOnRef.current && !mutedByParticipant.current) setAudio(true);
+    });
+  }
+
   function toggleAudio() {
     const on = !audioOnRef.current;
+    mutedByParticipant.current = !on;
     setAudio(on);
     saveAudioChoice(study.id, on);
     if (on) playInstruction(instructionSound(study, screenRef.current));
@@ -386,10 +468,14 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   // Optional parameters instead of defaults: React Router's build can't split a route module whose
   // exported component has default parameters in nested functions.
   function showScreen(next: Screen, where?: Place, replace?: boolean) {
+    if (goingBack.current) return;
     const at = where ?? (next as Place);
     if (at !== place.current) {
+      // Each history entry remembers the place below it, so the previous button can go back in the history (#266).
+      const state = replace ? window.history.state?.usr : { below: place.current };
       place.current = at;
-      void navigate({ search: window.location.search, hash: hashOf(at) }, { replace: replace === true });
+      entry.current = state;
+      void navigate({ search: window.location.search, hash: hashOf(at) }, { replace: replace === true, state });
     }
     screenRef.current = next;
     pauseAudio();
@@ -405,6 +491,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     const video = videoRef.current;
     if (video && instructionOf(study, step).kind === "video") {
       setVideoLoading(true);
+      if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
       video.src = videoUrl(study, step);
       void video.play().catch(() => undefined);
     }
@@ -433,7 +520,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         autosave.current?.flush();
         goBack(step);
       },
-      onReplay: () => void playAudio(screenAudio(study, step)),
+      onReplay: () => playOnRequest(screenAudio(study, step)),
       onChange: step === "practiceMapping" ? undefined : () => onCanvasChange(step),
     };
     const saved = savedModels.current[step];
@@ -456,7 +543,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
             icons: task?.icons ?? PRACTICE_ICONS,
             fixedIcon: task ? task.fixedIcon : PRACTICE_FIXED_ICON,
             fixedIconName: task ? task.fixedIconName : fixedIconName(PRACTICE_FIXED_ICON),
-            fixedIconPosition: "right-center" as const,
+            fixedIconPosition: task?.fixedIconPosition ?? PRACTICE_FIXED_ICON_POSITION,
             fixedIconMovable: true,
           }
         : step === "mapping1"
@@ -472,7 +559,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       directionCheck: screen?.directionCheck,
       onDirectionError: () => {
         setDirectionMessage(study.directionErrorMessage || DEFAULT_DIRECTION_ERROR_MESSAGE);
-        void playAudio(DEFAULT_MEDIA.connectionFailAudio);
+        if (!mutedByParticipant.current) void playAudio(DEFAULT_MEDIA.connectionFailAudio);
       },
       mappingType: step,
       icons: mapping.icons,
@@ -484,7 +571,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       fixedIconPosition: mapping.fixedIconPosition,
       fixedIconMovable: mapping.fixedIconMovable,
       ownPractice: !!task,
-      arrows: {
+      arrows: task?.arrows ?? {
         usePositiveArrows: study.usePositiveArrows,
         useNegativeArrows: study.useNegativeArrows,
         useDoubleHeadedArrows: study.useDoubleHeadedArrows,
@@ -495,13 +582,19 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       reminderButton: hasReminder(study, step),
       onIconLabels: (labels) => setIconLabels((all) => ({ ...all, [step]: labels })),
       onButtonLabels: (labels) => setButtonLabels((all) => ({ ...all, [step]: labels })),
+      buttonLabels: labelTexts,
       customIcons: step !== "practiceMapping" && !!study.customIcons,
       onNewConceptBox: (box) => setNewConceptBoxes((all) => ({ ...all, [step]: box })),
-      onZoom: (zoom) => setZooms((all) => ({ ...all, [step]: zoom })),
+      onZoom: (view) => {
+        setZooms((all) => ({ ...all, [step]: view }));
+        if (step === "practiceMapping") setPracticeView(view);
+      },
       wheelZoom: study.wheelZoom !== false,
       placeIcons: study.placeIcons ?? "drag",
       zoomButtons: true,
-      playAudio: (src) => void playAudio(src),
+      largeCanvas: true,
+      // The icon names after the question mark are instruction audio too, so the sound button silences them (#295).
+      playAudio: playOnRequest,
     });
     canvases.current[step] = canvas;
     markReady(saved && step !== "practiceMapping" ? canvas.restore(saved as MappingSnapshot) : canvas.ready);
@@ -514,18 +607,20 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   }
 
   function onNext(step: CanvasStep) {
+    if (goingBack.current) return;
     const next = nextStep(flow, step);
     if (step === "practiceMapping") {
       const canvas = canvases.current.practiceMapping as MappingCanvas | undefined;
-      if (canvas && practiceSolutionCorrect(canvas.result(), study.practice.task?.solution)) displayStep(next);
-      else if (study.practice.failFeedback === "text") setPracticeWarning(true);
+      if (canvas && practiceSolutionCorrect(canvas.result(), study.practice.task?.solution, canvas.placedIcons())) displayStep(next);
+      // Muted by the participant, the warning stands in for the fail audio, so a wrong solution always gets feedback (#295).
+      else if (study.practice.failFeedback === "text" || mutedByParticipant.current) setPracticeWarning(true);
       else void playAudio(study.practice.failAudio);
       return;
     }
     const canvas = canvases.current[step];
     if (canvas instanceof MappingCanvas && canvas.pathMissing()) {
       setDirectionMessage(study.pathErrorMessage || DEFAULT_PATH_ERROR_MESSAGE);
-      void playAudio(DEFAULT_MEDIA.pathFailAudio);
+      if (!mutedByParticipant.current) void playAudio(DEFAULT_MEDIA.pathFailAudio);
       return;
     }
     if (next === "thankYouScreen") {
@@ -540,6 +635,8 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
 
   /** "Submit" confirmed on the last screen: the session gets its end time and can't be changed any more. */
   function submit(step: ResultStep) {
+    // The thank-you page must show, also when the previous button was clicked just before.
+    stopGoingBack();
     setSubmitStep(null);
     leaveCanvas(step);
     // One upload with every screen and the start time, so it is complete even when an earlier
@@ -578,6 +675,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   }
 
   function displayStep(step: Step) {
+    if (goingBack.current) return;
     if (step === "thankYouScreen") displayThankYou();
     else if (isCanvasStep(step)) displayCanvas(step);
     else displayVideo(step);
@@ -593,8 +691,30 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
 
   function goBack(from: Step) {
     const previous = previousStep(flow, from);
-    if (previous === "menu" || previous === "consent") showScreen(previous);
-    else displayStep(previous);
+    // Back in the history instead of a new entry, or the browser's back button would lead forward (#266).
+    // Only when the entry below is known to be the previous step; an entry opened by its address has none below it.
+    if (window.history.state?.usr?.below !== previous || backFailed.current) {
+      backFailed.current = false;
+      if (previous === "menu" || previous === "consent") showScreen(previous);
+      else displayStep(previous);
+      return;
+    }
+    // The screen follows the history, so until the browser has gone back nothing else may change the screen:
+    // a new entry pushed in between would be the one the browser goes back from.
+    if (goingBack.current) return;
+    const timer = setTimeout(() => {
+      // The browser didn't go back, e.g. the participant stayed after "Leave site?". Not shown from here:
+      // a browser that is only slow would then go back from the new entry.
+      stopGoingBack();
+      backFailed.current = true;
+    }, 1000);
+    goingBack.current = { from, timer };
+    void navigate(-1);
+  }
+
+  function stopGoingBack() {
+    if (goingBack.current) clearTimeout(goingBack.current.timer);
+    goingBack.current = null;
   }
 
   const start = () => (study.useConsent ? showScreen("consent") : displayStep(firstStep(flow)));
@@ -603,7 +723,9 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   const consentLink = absoluteUrl(study.consentLink);
   const shown = (s: Screen) => ({ display: screen === s ? "block" : "none" });
   const instruction = instructionOf(study, videoStep);
-  const sound = instructionSound(study, screen);
+  const screenIcons = screen === "practiceMapping" ? (study.practice.task?.icons ?? PRACTICE_ICONS) : screen === "mapping1" || screen === "mapping2" ? (study[screen]?.icons ?? []) : [];
+  // Also for the icon names, which the sound button silences (#295).
+  const soundButton = !!instructionSound(study, screen) || screenIcons.some((i) => i.audio);
   const cs = canvasSettings(windowSize.w, windowSize.h);
   const textButtons = textButtonsOf(study, screen);
   const panel = rightPanelLayout(cs, textButtons.length, hasReminder(study, screen));
@@ -613,7 +735,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   const textButtonLabel: Record<TextButton, string> = { faq: "FAQ", help: "Help" };
   const openTextButton: Record<TextButton, () => void> = { faq: () => setFaqOpen(true), help: () => setPracticeHelpOpen(true) };
   // With the icon size of the screen's canvas, so the zoom buttons stay clear of a fixed icon in their corner.
-  const zoomIcons = screen === "practiceMapping" ? (study.practice.task?.icons ?? PRACTICE_ICONS).length : screen === "mapping1" || screen === "mapping2" ? (study[screen]?.icons.length ?? 0) : 0;
+  const zoomIcons = screenIcons.length;
   const zoomIconSize = onMappingScreen ? factorSettings(cs, screen, zoomIcons, screen !== "practiceMapping" && !!study.customIcons).iconSize : 0;
   const zoomButtons = zoomButtonPlaces(cs, zoomIconSize);
   const zoom = zooms[screen];
@@ -678,7 +800,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
           <img src="/participant/buttons/previous.png" alt="" />
         </button>
         {instruction.kind === "text" && <RichText className="instruction-text" html={instruction.text} />}
-        <video ref={videoRef} controls onEnded={videoForward} onCanPlay={() => setVideoLoading(false)} onError={() => setVideoLoading(false)} hidden={instruction.kind === "text"} />
+        <video ref={videoRef} controls onLoadedMetadata={(e) => void makeSeekable(e.currentTarget)} onEnded={videoForward} onCanPlay={() => setVideoLoading(false)} onError={() => setVideoLoading(false)} hidden={instruction.kind === "text"} />
         {videoLoading && (
           <p className="video-loading" role="status">
             Loading...
@@ -703,9 +825,10 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       {zoom !== undefined &&
         (
           [
-            { name: "Zoom out", place: zoomButtons.zoomOut, icon: zoomOutIcon, disabled: zoom <= ZOOM_MIN, zoom: (c: MappingCanvas) => c.zoomOut() },
-            { name: "Reset zoom", place: zoomButtons.reset, icon: fitScreenIcon, disabled: zoom === ZOOM_MIN, zoom: (c: MappingCanvas) => c.resetZoom() },
-            { name: "Zoom in", place: zoomButtons.zoomIn, icon: zoomInIcon, disabled: zoom >= ZOOM_MAX, zoom: (c: MappingCanvas) => c.zoomIn() },
+            { name: "Zoom out", place: zoomButtons.zoomOut, icon: zoomOutIcon, disabled: zoom.zoom <= zoomMin(LARGE_CANVAS), zoom: (c: MappingCanvas) => c.zoomOut() },
+            // Back to 100% in the middle, where the screen opens (#304).
+            { name: "Reset zoom", place: zoomButtons.reset, icon: fitScreenIcon, disabled: zoom.zoom === 1 && zoom.x === 0 && zoom.y === 0, zoom: (c: MappingCanvas) => c.resetZoom() },
+            { name: "Zoom in", place: zoomButtons.zoomIn, icon: zoomInIcon, disabled: zoom.zoom >= ZOOM_MAX, zoom: (c: MappingCanvas) => c.zoomIn() },
           ] as const
         ).map((b) => (
           <PanelTooltip key={b.name} label={b.name}>
@@ -722,12 +845,12 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
           </PanelTooltip>
         ))}
 
-      {sound && (
-        <PanelTooltip label="Sound on/off" panel={onMappingScreen ? panelBox : undefined}>
+      {soundButton && (
+        <PanelTooltip label={labelTexts.sound} panel={onMappingScreen ? panelBox : undefined}>
           <button
             type="button"
             className="audio-toggle"
-            aria-label="Sound on/off"
+            aria-label={labelTexts.sound}
             aria-pressed={audioOn}
             data-audio={audioOn ? "on" : "off"}
             style={{ left: audioButton.at.x - audioButton.size / 2, top: audioButton.at.y - audioButton.size / 2, width: audioButton.size, height: audioButton.size }}
@@ -741,9 +864,11 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       {screen === "practiceMapping" && practiceTask && (
         <PracticeHelpImage
           buttonClass={participantButton}
+          left={practiceTask.fixedIconPosition === "top-right"}
+          view={practiceView}
           svg={practiceHelpSvg({
             ...practiceTask,
-            arrows: {
+            arrows: practiceTask.arrows ?? {
               usePositiveArrows: study.usePositiveArrows,
               useNegativeArrows: study.useNegativeArrows,
               useDoubleHeadedArrows: study.useDoubleHeadedArrows,
@@ -773,7 +898,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       <Dialog open={practiceWarning} onOpenChange={setPracticeWarning}>
         <DialogContent showCloseButton={false} data-testid="practice-warning">
           <DialogTitle className="sr-only">Warning</DialogTitle>
-          <DialogDescription className="text-base whitespace-pre-line text-foreground">{study.practice.failText}</DialogDescription>
+          <DialogDescription className="text-base whitespace-pre-line text-foreground">{study.practice.failText || DEFAULT_PRACTICE_FAIL_TEXT}</DialogDescription>
           <DialogFooter>
             <Button type="button" variant="outline" className={participantButton} onClick={() => setPracticeWarning(false)}>
               OK
@@ -843,11 +968,11 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
 
       {reminder && panel.reminder && (
         <>
-          <PanelTooltip label="Task reminder" panel={panelBox}>
+          <PanelTooltip label={labelTexts.reminder} panel={panelBox}>
             <button
               type="button"
               className="reminder-button"
-              aria-label="Task reminder"
+              aria-label={labelTexts.reminder}
               style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
               onClick={() => setReminderOpen(true)}
             >

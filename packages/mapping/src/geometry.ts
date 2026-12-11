@@ -1,7 +1,7 @@
 // Layout and geometry of the participant canvases, ported from the reference version
 // (resources/public/participant/canvasSettings.js and canvasCommon.js).
 
-import type { FixedIconPosition } from "@mtool/schemas";
+import { BUTTON_LABELS, type ButtonLabelKey, type ButtonLabelTexts, type FixedIconPosition } from "@mtool/schemas";
 
 export interface XY {
   x: number;
@@ -233,12 +233,19 @@ export function arrowLabel(weight: number, used: number[]): string {
   return "";
 }
 
-/** The name of an arrow button (#244), with its strength only when the participant can choose one. */
-export function arrowName(weight: number, used: readonly number[]): string {
-  if (weight === 0) return "Double-headed arrow";
-  const name = weight > 0 ? "Positive arrow" : "Negative arrow";
-  return used.some((w) => Math.abs(w) > 1) ? `${name}, strength ${Math.abs(weight)}` : name;
+/**
+ * Which name an arrow button gets (#244), with its strength only when the participant can choose one. Neutral arrows
+ * (#299) are not called positive: strengths 3, 2 and 1 are a strong, medium and weak influence.
+ */
+export function arrowLabelKey(weight: number, used: readonly number[]): ButtonLabelKey {
+  if (weight === 0) return "doubleHeadedArrow";
+  if (!used.some((w) => w < 0)) return used.some((w) => w > 1) ? (["weakInfluence", "mediumInfluence", "strongInfluence"] as const)[weight - 1]! : "arrow";
+  const name = weight > 0 ? "positiveArrow" : "negativeArrow";
+  return used.some((w) => Math.abs(w) > 1) ? (`${name}${Math.abs(weight)}` as ButtonLabelKey) : name;
 }
+
+/** The name of an arrow button: the researcher's text (#300) or the default. */
+export const arrowName = (weight: number, used: readonly number[], labels: ButtonLabelTexts = BUTTON_LABELS): string => labels[arrowLabelKey(weight, used)];
 
 export const ARROW_LABEL_FONT_SIZE = 25;
 
@@ -300,12 +307,21 @@ export function underZoomButtons(cs: CanvasSettings, iconSize: number, v: View, 
 }
 
 /**
- * Zoom of the drawing area (#37). At 100% all of it is in view, so the participant zooms in from there and back;
- * positions are kept unzoomed, so the export does not depend on the zoom.
+ * Zoom of the drawing area (#37). Positions are kept unzoomed, so the export does not depend on the zoom. On a
+ * canvas `scale` times the drawing area, centred on it, 100% still shows the drawing area as before and the
+ * participant can zoom out until all of the canvas is in view (#304).
  */
-export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
 export const ZOOM_STEP = 1.25;
+
+/**
+ * The canvas of the participant's Mapping screens and Practice task is twice the drawing area each way, centred
+ * on it (#304). It opens at 100%, which is what the canvas was before, so 50% is all of it.
+ */
+export const LARGE_CANVAS = 2;
+
+/** The lowest zoom, at which all of a canvas `scale` times the drawing area is in view. */
+export const zoomMin = (scale = 1) => 1 / scale;
 
 /** A zoom of the drawing area around its centre, and how far that is moved on the screen. */
 export interface View {
@@ -328,20 +344,25 @@ export function fromView(cs: CanvasSettings, v: View, p: XY): XY {
   return { x: cs.mappingCenterX + (p.x - cs.mappingCenterX - v.x) / v.zoom, y: cs.h / 2 + (p.y - cs.h / 2 - v.y) / v.zoom };
 }
 
-/** `v` within the zoom bounds, moved no further than the drawing area still fills the space between the panels. */
-export function clampView(cs: CanvasSettings, v: View): View {
-  const zoom = clamp(v.zoom, ZOOM_MIN, ZOOM_MAX);
-  const maxX = ((zoom - 1) * cs.availableWidth) / 2;
-  const maxY = ((zoom - 1) * cs.h) / 2;
+/** Where a box of the drawing area, given by its top left corner and size, shows on the screen. */
+export function boxToView(cs: CanvasSettings, v: View, b: XY & { width: number; height: number }): XY & { width: number; height: number } {
+  return { ...toView(cs, v, b), width: b.width * v.zoom, height: b.height * v.zoom };
+}
+
+/** `v` within the zoom bounds, moved no further than a canvas `scale` times the drawing area still fills the space between the panels. */
+export function clampView(cs: CanvasSettings, v: View, scale = 1): View {
+  const zoom = clamp(v.zoom, zoomMin(scale), ZOOM_MAX);
+  const maxX = ((scale * zoom - 1) * cs.availableWidth) / 2;
+  const maxY = ((scale * zoom - 1) * cs.h) / 2;
   return { zoom, x: clamp(v.x, -maxX, maxX), y: clamp(v.y, -maxY, maxY) };
 }
 
 /** Zooms to `zoom` with the point at `at` on the screen staying there, such as the middle of a pinch. */
-export function zoomAt(cs: CanvasSettings, v: View, zoom: number, at: XY): View {
+export function zoomAt(cs: CanvasSettings, v: View, zoom: number, at: XY, scale = 1): View {
   const p = fromView(cs, v, at);
-  const next = { zoom: clamp(zoom, ZOOM_MIN, ZOOM_MAX), x: 0, y: 0 };
+  const next = { zoom: clamp(zoom, zoomMin(scale), ZOOM_MAX), x: 0, y: 0 };
   const shown = toView(cs, next, p);
-  return clampView(cs, { zoom: next.zoom, x: at.x - shown.x, y: at.y - shown.y });
+  return clampView(cs, { zoom: next.zoom, x: at.x - shown.x, y: at.y - shown.y }, scale);
 }
 
 /** Outline of a single-headed arrow pointing right from `start`, with its tip at `tip` times `length` (0.7 in the reference version). */
@@ -411,16 +432,31 @@ export function rotateAround(p: XY, center: XY, degrees: number): XY {
   return { x: center.x + dx * Math.cos(r) - dy * Math.sin(r), y: center.y + dx * Math.sin(r) + dy * Math.cos(r) };
 }
 
-/** A point on the canvas as a fraction of the drawing area between the panels, rounded to 0.001, so it does not depend on the window size. */
+/**
+ * A point on the canvas as a fraction of the drawing area between the panels, rounded to 0.001, so it does not depend on the window size.
+ * On the larger canvas (#304) a point outside the drawing area is below 0 or above 1.
+ */
 export function relativeToMappingArea(cs: CanvasSettings, p: XY): XY {
   const round = (n: number) => Math.round(n * 1000) / 1000;
   return { x: round((p.x - cs.leftSideWidth) / cs.availableWidth), y: round(p.y / cs.h) };
 }
 
-/** Whether a point is outside the drawing area between the panels (`withinMappingArea` in the reference version). */
-export function outsideMappingArea(cs: CanvasSettings, iconSize: number, p: XY): boolean {
+/**
+ * Whether a point is outside the drawing area between the panels (`withinMappingArea` in the reference version), or
+ * outside a canvas `scale` times that area, centred on it (#304), where an icon also stays clear of the left edge.
+ */
+export function outsideMappingArea(cs: CanvasSettings, iconSize: number, p: XY, scale = 1): boolean {
   const offset = iconSize / 2;
-  return p.x < cs.leftSideWidth || p.x > cs.w - cs.rightSideWidth - offset || p.y < offset || p.y > cs.h - offset;
+  if (scale === 1) return p.x < cs.leftSideWidth || p.x > cs.w - cs.rightSideWidth - offset || p.y < offset || p.y > cs.h - offset;
+  const halfW = (scale * cs.availableWidth) / 2;
+  const halfH = (scale * cs.h) / 2;
+  return Math.abs(p.x - cs.mappingCenterX) > halfW - offset || Math.abs(p.y - cs.h / 2) > halfH - offset;
+}
+
+/** `p` moved right just far enough that an icon centred there is clear of the left panel and its border (#265); unchanged when its centre is in the panel. */
+export function clearOfLeftPanel(cs: CanvasSettings, iconSize: number, p: XY): XY {
+  const minX = cs.leftSideWidth + cs.borderWidth + iconSize / 2;
+  return p.x >= cs.leftSideWidth && p.x < minX ? { x: minX, y: p.y } : p;
 }
 
 /**
@@ -441,12 +477,13 @@ export function freeSpot(cs: CanvasSettings, iconSize: number, minDistance: numb
   return center;
 }
 
+/** `maxIcons` is the number of icons a bar holds, (yEnd - yStart) / yStepSize. */
 export function axisSettings(cs: CanvasSettings, nBars: number, maxIcons: number) {
   const titleSpaceY = cs.buttonSize;
-  const maxIconHeight = (cs.h - titleSpaceY) / (maxIcons + 4);
+  const maxIconHeight = (cs.h - titleSpaceY) / (maxIcons + 3);
   const maxIconWidth = cs.availableWidth / (nBars + 3);
   const iconSize = Math.min(maxIconHeight, maxIconWidth);
-  const h = (maxIcons + 2) * iconSize;
+  const h = (maxIcons + 1) * iconSize;
   const w = Math.max((nBars + 1) * iconSize, cs.availableWidth * 0.75);
   const interBarFactor = (w - (nBars + 1) * iconSize) / (nBars * iconSize);
   const center = { x: cs.mappingCenterX, y: titleSpaceY + (cs.h - titleSpaceY) / 2 };
@@ -458,7 +495,7 @@ export function axisSettings(cs: CanvasSettings, nBars: number, maxIcons: number
     zeroPos,
     iconSize,
     iconXCenters: Array.from({ length: nBars }, (_, i) => zeroPos.x + (i + 0.5) * (interBarFactor + 1) * iconSize),
-    iconYCenters: Array.from({ length: maxIcons + 2 }, (_, i) => zeroPos.y - (i + 0.5) * iconSize),
+    iconYCenters: Array.from({ length: maxIcons }, (_, i) => zeroPos.y - (i + 0.5) * iconSize),
     titleSpaceY,
     axisWidth: 2,
     axisHeadSize: 12,
@@ -467,3 +504,11 @@ export function axisSettings(cs: CanvasSettings, nBars: number, maxIcons: number
   };
 }
 export type AxisSettings = ReturnType<typeof axisSettings>;
+
+/**
+ * Outline of a bar chart axis from the origin, rotated by `degrees`. The tip is at the full `length`: the reference
+ * version's tip at 0.7 of it ended the axes before their highest labels (#186).
+ */
+export function axisOutline(ax: AxisSettings, length: number, degrees: number): XY[] {
+  return rightArrow(ax.zeroPos, length, ax.axisHeadSize, ax.axisWidth, 1).map((p) => rotateAround(p, ax.zeroPos, degrees));
+}

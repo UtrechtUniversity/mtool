@@ -12,12 +12,14 @@ export function Field({
   warning,
   children,
   htmlFor,
+  helpClassName,
 }: {
   label: string;
   help?: ReactNode;
   warning?: boolean;
   children: ReactNode;
   htmlFor?: string;
+  helpClassName?: string;
 }) {
   return (
     <div className="mb-6 gap-3 md:grid md:grid-cols-12" data-warning={warning || undefined}>
@@ -26,7 +28,7 @@ export function Field({
       </Label>
       <div className="space-y-1 md:col-span-9">
         {children}
-        {help !== undefined && <p className={cn("text-xs", warning && "text-destructive")}>{help}</p>}
+        {help !== undefined && <p className={cn("text-xs", helpClassName, warning && "text-destructive")}>{help}</p>}
       </div>
     </div>
   );

@@ -1,5 +1,8 @@
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "../db/client.ts";
+import { accountTokens } from "../db/schema.ts";
+import { hashToken } from "../services/tokens.ts";
 import { loggedIn, testApp, uniqueEmail } from "../test-util.ts";
 
 describe.runIf(process.env.DATABASE_URL)("accounts", () => {
@@ -25,7 +28,10 @@ describe.runIf(process.env.DATABASE_URL)("accounts", () => {
 
     const [id, token] = idAndToken(lastLink());
     expect((await inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token } })).statusCode).toBe(200);
-    // One-time token.
+    // A reload of the verify page posts the token again.
+    expect((await inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token } })).statusCode).toBe(200);
+    expect((await inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token: "wrong" } })).statusCode).toBe(400);
+    await conn.db.update(accountTokens).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(accountTokens.tokenHash, hashToken(token)));
     expect((await inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token } })).statusCode).toBe(400);
 
     const login = await inject({ method: "POST", url: "/api/login", payload: { email: email.toUpperCase(), password: "12345678" } });

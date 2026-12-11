@@ -9,7 +9,9 @@ import {
   canvasSettings,
   connectionGeometry,
   factorSettings,
+  LARGE_CANVAS,
   mappingButtonPlaces,
+  outsideMappingArea,
   panelRects,
   rightPanelLayout,
   type ArrowFlags,
@@ -108,14 +110,19 @@ export function mappingSvg(o: MappingSvgOptions): string {
     parts.push(arrow(start, length, as.headSize * k, as.lineWidth[weight]! * k, weight, arrowLabel(weight, as.used), 1, k));
   });
 
+  const placed = (icon: LayoutIcon) => icon.placed ?? (icon.fixed || icon.x > cs.leftSideWidth);
+  // An icon placed outside the drawing area on the larger canvas (#304) shows with all of the canvas in view, as at the lowest zoom.
+  const zoomedOut = icons.some((icon) => placed(icon) && outsideMappingArea(cs, Math.min(icon.w, icon.h), icon));
+  const onCanvas = zoomedOut ? [] : parts;
   for (const icon of icons) {
+    const to = placed(icon) ? onCanvas : parts;
     if (icon.custom) {
-      parts.push(concept(icon));
+      to.push(concept(icon));
       continue;
     }
     // An icon whose image is missing shows its name, as on the participant's screen (#36).
     const href = o.iconImage(icon);
-    parts.push(href ? image(href, icon, icon.w, icon.h) : concept(icon));
+    to.push(href ? image(href, icon, icon.w, icon.h) : concept(icon));
   }
 
   for (const [name, place] of Object.entries(mappingButtonPlaces(cs, o.showPrevious))) {
@@ -127,7 +134,7 @@ export function mappingSvg(o: MappingSvgOptions): string {
   // fixed icon (the default list has "Y"), so the fixed icon comes first, then the placed icons (#184).
   const rank = (icon: LayoutIcon) => {
     if (icon.fixed) return 0;
-    return icon.x > cs.leftSideWidth ? 1 : 2;
+    return placed(icon) ? 1 : 2;
   };
   const byName = new Map<string, LayoutIcon>();
   for (const icon of [...icons].sort((a, b) => rank(a) - rank(b))) if (!byName.has(icon.name)) byName.set(icon.name, icon);
@@ -138,7 +145,12 @@ export function mappingSvg(o: MappingSvgOptions): string {
     if (!from || !to || from === to || lineWidth === undefined) continue;
     const g = connectionGeometry(from, to, { x: from.w / 2, y: from.h / 2 }, { x: to.w / 2, y: to.h / 2 }, as.margin, as.minLength);
     const drawn = arrow(g.start, g.length, as.headSize, lineWidth, weight, arrowLabel(weight, as.used), 1);
-    parts.push(`<g transform="rotate(${num(g.angle)} ${num(g.start.x)} ${num(g.start.y)})">${drawn}</g>`);
+    onCanvas.push(`<g transform="rotate(${num(g.angle)} ${num(g.start.x)} ${num(g.start.y)})">${drawn}</g>`);
+  }
+  if (zoomedOut) {
+    // `toView` at the lowest zoom, as an SVG transform.
+    const z = 1 / LARGE_CANVAS;
+    parts.push(`<g transform="translate(${num(cs.mappingCenterX * (1 - z))} ${num((cs.h / 2) * (1 - z))}) scale(${z})">${onCanvas.join("")}</g>`);
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${num(width)}" height="${num(height)}" viewBox="0 0 ${num(width)} ${num(height)}">${parts.join("")}</svg>`;
@@ -156,12 +168,18 @@ export interface PracticeHelpOptions {
 }
 
 /**
+ * The window the help image of a Practice task is drawn as: 20% lower than 1280 by 720, so it has less white space (#283).
+ * The solution canvas of the Practice task editor has its ratio.
+ */
+export const PRACTICE_HELP_WINDOW = { width: 1280, height: 576 };
+
+/**
  * The help image of a Practice task the researcher composed (#26): the icons of the solution where the
- * researcher put them and the arrows between them, drawn as on a 1280 by 720 window. It shows only the
+ * researcher put them and the arrows between them, drawn as on a `PRACTICE_HELP_WINDOW`. It shows only the
  * drawing area between the panels and scales to any size.
  */
 export function practiceHelpSvg(o: PracticeHelpOptions): string {
-  const cs = canvasSettings(1280, 720);
+  const cs = canvasSettings(PRACTICE_HELP_WINDOW.width, PRACTICE_HELP_WINDOW.height);
   const size = factorSettings(cs, "practiceMapping", o.icons.length).iconSize;
   const half = { x: size / 2, y: size / 2 };
   const as = arrowSettings(cs, "practiceMapping", o.arrows, true);
@@ -169,7 +187,8 @@ export function practiceHelpSvg(o: PracticeHelpOptions): string {
   if (o.fixedIcon) images.set(o.fixedIconName, o.fixedIcon);
   const at = (name: string): XY | undefined => {
     const p = o.positions[name];
-    return p && { x: cs.leftSideWidth + p.x * cs.availableWidth, y: p.y * cs.h };
+    // A solution drawn on the higher canvas before #283 can have an icon too close to the bottom for this image.
+    return p && { x: cs.leftSideWidth + p.x * cs.availableWidth, y: Math.min(Math.max(p.y * cs.h, size / 2), cs.h - size / 2) };
   };
 
   const parts = [`<rect x="${num(cs.leftSideWidth)}" y="0" width="${num(cs.availableWidth)}" height="${num(cs.h)}" fill="white"/>`];

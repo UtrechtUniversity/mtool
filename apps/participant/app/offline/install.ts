@@ -10,6 +10,7 @@ interface InstallPromptEvent extends Event {
 }
 
 let deferred: InstallPromptEvent | null = null;
+let installed = false;
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const l of listeners) l();
@@ -24,6 +25,7 @@ if (typeof window !== "undefined") {
   });
   window.addEventListener("appinstalled", () => {
     deferred = null;
+    installed = true;
     notify();
   });
 }
@@ -40,7 +42,7 @@ export async function install() {
   const e = deferred;
   if (!e) return;
   await e.prompt();
-  await e.userChoice;
+  if ((await e.userChoice).outcome === "accepted") installed = true;
   deferred = null;
   notify();
 }
@@ -49,6 +51,12 @@ export async function install() {
 export function isInstalledApp(): boolean {
   return window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
+
+/**
+ * The app is installed: it runs installed, or was installed from this page. A browser tab does not
+ * learn of an install from elsewhere, e.g. from Safari's Add to Home Screen, so it then stays false.
+ */
+export const useInstalled = () => useSyncExternalStore(subscribe, () => installed || isInstalledApp(), () => false);
 
 /** Safari on an iPhone or iPad, not opened from the home screen. */
 export function needsManualInstall(): boolean {

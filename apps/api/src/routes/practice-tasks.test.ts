@@ -87,6 +87,22 @@ describe.runIf(process.env.DATABASE_URL)("practice tasks", () => {
     expect(res.json().message).toMatch(/^Study "Unsigned" uses this practice task: .*arrow settings don't offer/);
   });
 
+  it("never lets a study save and a change or delete of its task, made at the same time, both succeed", async () => {
+    const { cookie } = await loggedIn(t);
+    for (let round = 0; round < 10; round++) {
+      const id = (await create(cookie, `Fishing ${round}`)).json().id as string;
+      const settings = validSettings({ topic: `Lake ${round}` });
+      settings.practice = { ...settings.practice, taskId: id };
+      const save = inject({ method: "POST", url: "/api/studies", payload: { settings }, headers: { cookie } });
+      const change =
+        round % 2
+          ? inject({ method: "DELETE", url: `/api/practice-tasks/${id}`, headers: { cookie } })
+          : inject({ method: "PUT", url: `/api/practice-tasks/${id}`, payload: { name: `Fishing ${round}`, task: task([["fish", "sea", -1]]) }, headers: { cookie } });
+      const results = await Promise.all([save, change]);
+      expect(results.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+    }
+  });
+
   it("keeps an image used in a practice task", async () => {
     const { cookie, id: accountId } = await loggedIn(t);
     const [image] = await conn.db.insert(media).values({ accountId, type: "image", name: "fish", filename: "fish.png", size: 1 }).returning();

@@ -98,9 +98,18 @@ export function sessionRows(s: ExportSession): string[][] {
   return rows.map(([r, custom]) => [...r, completed, ...custom, finished]);
 }
 
-/** The CSV of a study, with X and Y only when there are bar chart values (#202). */
-export function studyCsv(sessions: ExportSession[], barChart: { xTitle: string; yTitle: string } | null): string {
+const CUSTOM = [12, 13];
+
+const hasCustomConcepts = (s: ExportSession) => !!s.mapping1Result?.customIcons?.length || !!s.mapping2Result?.customIcons?.length;
+
+/**
+ * The CSV of a study, with X and Y only when there are bar chart values (#202),
+ * and From_Custom and To_Custom only when participants can add concepts or a session has one (#296).
+ */
+export function studyCsv(sessions: ExportSession[], barChart: { xTitle: string; yTitle: string } | null, customIcons: boolean): string {
   const withXY = !!barChart || sessions.some((s) => !!s.barChartResult?.bars.length);
-  const lines = [csvHeader(barChart), ...sessions.flatMap(sessionRows)].map((r) => csvLine(withXY ? r : r.filter((_, i) => !X_Y.includes(i))));
+  const withCustom = customIcons || sessions.some(hasCustomConcepts);
+  const left = [...(withXY ? [] : X_Y), ...(withCustom ? [] : CUSTOM)];
+  const lines = [csvHeader(barChart), ...sessions.flatMap(sessionRows)].map((r) => csvLine(r.filter((_, i) => !left.includes(i))));
   return lines.join("\n") + "\n";
 }

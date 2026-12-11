@@ -1,5 +1,5 @@
 import { arrowSettings, axisSettings, canvasSettings, factorSettings, rightPanelLayout, type ArrowFlags, type FixedPosition, type MappingType, type XY } from "@mtool/mapping";
-import { newStudy, type MediaEntry, type StudySettings } from "@mtool/schemas";
+import { DEFAULT_MEDIA, newStudy, type MediaEntry, type StudySettings } from "@mtool/schemas";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +37,7 @@ export function barChartLayout(page: Page, nBars: number, maxIcons: number) {
   return { ax: axisSettings(cs, nBars, maxIcons), next: { x: cs.centerRightSide, y: cs.h - cs.buttonSize / 2 } };
 }
 
-/** Clicks (or taps) on the canvas, then skips the 1 s an icon stays disabled after a click, as in the reference version. Needs `page.clock.install()`. */
+/** Clicks (or taps) on the canvas, then skips the 300 ms an icon stays disabled after a click. Needs `page.clock.install()`. */
 export async function click(page: Page, p: XY, touch = false) {
   if (touch) await page.touchscreen.tap(p.x, p.y);
   else await page.mouse.click(p.x, p.y);
@@ -51,7 +51,7 @@ export async function place(page: Page, from: XY, to: XY, touch = false) {
 
 /**
  * Drags from one point to another with the mouse, or by touch through the Chrome DevTools
- * Protocol, since Playwright has no touch drag (Chromium only). Then skips the 1 s an icon stays
+ * Protocol, since Playwright has no touch drag (Chromium only). Then skips the 300 ms an icon stays
  * disabled. Needs `page.clock.install()`.
  */
 export async function drag(page: Page, from: XY, to: XY, touch = false) {
@@ -75,6 +75,39 @@ export async function connect(page: Page, button: XY, from: XY, to: XY, touch = 
   await click(page, button, touch);
   await click(page, from, touch);
   await click(page, to, touch);
+}
+
+/** A point at fractions of the viewport. */
+export const at = (page: Page, fx: number, fy: number) => {
+  const { width, height } = page.viewportSize()!;
+  return { x: width * fx, y: height * fy };
+};
+
+/** The places where `solvePractice` puts the Practice task's icons. */
+export const practiceSpots = (page: Page) => ({
+  work: at(page, 0.33, 0.62),
+  money: at(page, 0.5, 0.62),
+  food: at(page, 0.6, 0.45),
+  sleep: at(page, 0.55, 0.85),
+  target: at(page, 0.72, 0.62),
+});
+
+/** Solves the Practice task, putting its icons on the canvas with `put` and dragging the practice target to another place. */
+export async function solvePractice(page: Page, touch: boolean, put: typeof place = place) {
+  const p = layout(page, "practiceMapping", 5);
+  const { work, money, food, sleep, target } = practiceSpots(page);
+  await put(page, p.icon(0), work, touch);
+  await put(page, p.icon(1), food, touch);
+  await put(page, p.icon(2), money, touch);
+  await put(page, p.icon(3), sleep, touch);
+  await drag(page, p.fixed, target, touch);
+  await connect(page, p.arrow(3), food, target, touch);
+  await connect(page, p.arrow(2), work, money, touch);
+  await connect(page, p.arrow(2), money, target, touch);
+  await connect(page, p.arrow(1), sleep, target, touch);
+  await click(page, p.next, touch);
+  // Only a correct model leads on to the video of the first Mapping screen.
+  await expect(page.locator('[data-screen="video"]')).toBeVisible();
 }
 
 export async function waitForCanvas(page: Page, step: string) {
@@ -101,7 +134,8 @@ export async function cancelSubmit(page: Page) {
 /** Valid study settings with only Mapping screen 1 and its first `nIcons` default icons. */
 export function studySettings(overrides: Partial<StudySettings> = {}, nIcons = 3): StudySettings {
   const s = newStudy();
-  s.mapping1!.icons = s.mapping1!.icons.slice(0, nIcons);
+  // New studies leave out Y, the default fixed icon (#272), so X keeps sixteen icons available.
+  s.mapping1!.icons = [...s.mapping1!.icons, { name: "X", image: { link: DEFAULT_MEDIA.startIconImage }, use: true }].slice(0, nIcons);
   return {
     ...s,
     topic: "E2E study",

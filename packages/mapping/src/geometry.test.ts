@@ -3,10 +3,15 @@ import {
   arrowButtonsAbove,
   arrowButtonShape,
   arrowLabel,
+  arrowLabelKey,
   arrowName,
   arrowOutline,
   arrowSettings,
+  axisOutline,
+  axisSettings,
+  boxToView,
   canvasSettings,
+  clearOfLeftPanel,
   clampView,
   connectionGeometry,
   factorPositions,
@@ -14,6 +19,7 @@ import {
   freeSpot,
   fromView,
   mappingButtonPlaces,
+  LARGE_CANVAS,
   NO_ZOOM,
   outsideMappingArea,
   relativeToMappingArea,
@@ -24,9 +30,11 @@ import {
   usedArrows,
   ZOOM_MAX,
   zoomAt,
+  zoomMin,
   zoomButtonPlaces,
 } from "./geometry.ts";
-import { fixedIconName, practiceSolutionCorrect } from "./practice.ts";
+import { BUTTON_LABEL_KEYS, BUTTON_LABELS } from "@mtool/schemas";
+import { fixedIconName, PRACTICE_SOLUTION, practiceSolutionCorrect } from "./practice.ts";
 
 const none = { usePositiveArrows: false, useNegativeArrows: false, useDoubleHeadedArrows: false, useWeightedArrows: true };
 
@@ -62,6 +70,29 @@ describe("arrows", () => {
     expect(arrowName(1, [1, -1])).toBe("Positive arrow");
     expect(arrowName(-1, [1, 0, -1])).toBe("Negative arrow");
     expect(arrowName(0, [1, 0, -1])).toBe("Double-headed arrow");
+  });
+
+  it("names an arrow button without \"positive\" with neutral arrows (#299)", () => {
+    expect(arrowName(3, [3, 2, 1])).toBe("Strong influence");
+    expect(arrowName(2, [3, 2, 1, 0])).toBe("Medium influence");
+    expect(arrowName(1, [3, 2, 1])).toBe("Weak influence");
+    expect(arrowName(1, [1])).toBe("Arrow");
+    expect(arrowName(1, [1, 0])).toBe("Arrow");
+    expect(arrowName(0, [1, 0])).toBe("Double-headed arrow");
+  });
+
+  it("names an arrow button with the researcher's text, and the default where there is none (#300)", () => {
+    const labels = { ...BUTTON_LABELS, positiveArrow2: "Positiver Pfeil, Stärke 2", weakInfluence: "Schwacher Einfluss", doubleHeadedArrow: "Doppelpfeil" };
+    expect(arrowName(2, [3, 2, 1, -1, -2, -3], labels)).toBe("Positiver Pfeil, Stärke 2");
+    expect(arrowName(1, [3, 2, 1], labels)).toBe("Schwacher Einfluss");
+    expect(arrowName(0, [1, 0], labels)).toBe("Doppelpfeil");
+    expect(arrowName(-2, [3, 2, 1, -1, -2, -3], labels)).toBe("Negative arrow, strength 2");
+  });
+
+  it("gives every arrow button a label the researcher can set (#300)", () => {
+    const offers = [[1], [1, 0], [3, 2, 1], [3, 2, 1, 0], [1, -1], [1, 0, -1], [3, 2, 1, -1, -2, -3], [3, 2, 1, 0, -1, -2, -3]];
+    const keys = new Set(offers.flatMap((used) => used.map((w) => arrowLabelKey(w, used))));
+    expect([...keys].sort()).toEqual(BUTTON_LABEL_KEYS.filter((k) => !["replay", "reminder", "question", "sound", "bin"].includes(k)).sort());
   });
 
   it("starts an arrow at the edge of the icon and points at the other", () => {
@@ -141,6 +172,28 @@ describe("layout", () => {
     expect(outsideMappingArea(cs, 50, { x: 100, y: 400 })).toBe(true);
     expect(outsideMappingArea(cs, 50, { x: 900, y: 400 })).toBe(false);
     expect(outsideMappingArea(cs, 50, { x: 900, y: 890 })).toBe(true);
+  });
+
+  it("keeps icons on the larger canvas, twice the drawing area around it (#304)", () => {
+    const cs = canvasSettings(1800, 900);
+    const left = cs.mappingCenterX - cs.availableWidth;
+    expect(outsideMappingArea(cs, 50, { x: 100, y: 400 }, LARGE_CANVAS)).toBe(false);
+    expect(outsideMappingArea(cs, 50, { x: 900, y: 890 }, LARGE_CANVAS)).toBe(false);
+    expect(outsideMappingArea(cs, 50, { x: 900, y: -cs.h / 2 + 25 }, LARGE_CANVAS)).toBe(false);
+    expect(outsideMappingArea(cs, 50, { x: 900, y: -cs.h / 2 + 24 }, LARGE_CANVAS)).toBe(true);
+    expect(outsideMappingArea(cs, 50, { x: left + 25, y: 400 }, LARGE_CANVAS)).toBe(false);
+    expect(outsideMappingArea(cs, 50, { x: left + 24, y: 400 }, LARGE_CANVAS)).toBe(true);
+    expect(outsideMappingArea(cs, 50, { x: cs.mappingCenterX + cs.availableWidth - 24, y: 400 }, LARGE_CANVAS)).toBe(true);
+    expect(outsideMappingArea(cs, 50, { x: 900, y: (3 * cs.h) / 2 - 24 }, LARGE_CANVAS)).toBe(true);
+  });
+
+  it("moves an icon on the border of the left panel onto the canvas (#265)", () => {
+    const cs = canvasSettings(1800, 900);
+    const minX = cs.leftSideWidth + cs.borderWidth + 25;
+    expect(clearOfLeftPanel(cs, 50, { x: cs.leftSideWidth + 5, y: 400 })).toEqual({ x: minX, y: 400 });
+    expect(clearOfLeftPanel(cs, 50, { x: cs.leftSideWidth, y: 400 })).toEqual({ x: minX, y: 400 });
+    expect(clearOfLeftPanel(cs, 50, { x: cs.leftSideWidth - 1, y: 400 })).toEqual({ x: cs.leftSideWidth - 1, y: 400 });
+    expect(clearOfLeftPanel(cs, 50, { x: 900, y: 400 })).toEqual({ x: 900, y: 400 });
   });
 
   it("places the fixed icon at seven distinct positions in the drawing area", () => {
@@ -298,6 +351,37 @@ describe("layout", () => {
   });
 });
 
+describe("bar chart axes (#186)", () => {
+  const charts = [
+    { xStart: 2020, xEnd: 2030, xStepSize: 2, yStart: 0, yEnd: 5, yStepSize: 1 },
+    { xStart: 1, xEnd: 3, xStepSize: 1, yStart: 0, yEnd: 3, yStepSize: 1 },
+    { xStart: 1, xEnd: 2, xStepSize: 1, yStart: 0, yEnd: 1, yStepSize: 1 },
+    { xStart: 0, xEnd: 100, xStepSize: 10, yStart: 10, yEnd: 50, yStepSize: 10 },
+    { xStart: -5, xEnd: 15, xStepSize: 1, yStart: -20, yEnd: 40, yStepSize: 2 },
+  ];
+
+  for (const [w, h] of [
+    [1465, 778],
+    [1280, 720],
+  ] as const) {
+    for (const b of charts) {
+      it(`reach past the highest labels at ${w} by ${h} for ${JSON.stringify(b)}`, () => {
+        const nBars = 1 + (b.xEnd - b.xStart) / b.xStepSize;
+        const maxIcons = (b.yEnd - b.yStart) / b.yStepSize;
+        const ax = axisSettings(canvasSettings(w, h), nBars, maxIcons);
+        const xTip = Math.max(...axisOutline(ax, ax.w, 0).map((p) => p.x));
+        const yTip = Math.min(...axisOutline(ax, ax.h, -90).map((p) => p.y));
+        const topTick = ax.zeroPos.y - maxIcons * ax.iconSize;
+        expect(xTip).toBeGreaterThan(ax.iconXCenters[nBars - 1]! + ax.iconSize / 2);
+        expect(yTip).toBeLessThan(topTick - ax.iconSize / 2);
+        expect(yTip).toBeGreaterThanOrEqual(ax.titleSpaceY);
+        expect(b.yStart + ax.iconYCenters.length * b.yStepSize).toBe(b.yEnd);
+        expect(ax.iconYCenters.at(-1)! - ax.iconSize / 2).toBeCloseTo(topTick);
+      });
+    }
+  }
+});
+
 describe("zoom", () => {
   const cs = canvasSettings(1280, 720);
   const center = { x: cs.mappingCenterX, y: cs.h / 2 };
@@ -316,6 +400,17 @@ describe("zoom", () => {
     expect(back.y).toBeCloseTo(p.y, 9);
   });
 
+  it("zooms and moves a box of the drawing area along with it, such as the help image of the Practice task (#303)", () => {
+    const box = { x: center.x + 100, y: 20, width: 200, height: 120 };
+    expect(boxToView(cs, NO_ZOOM, box)).toEqual(box);
+    const v = { zoom: 2, x: -30, y: 10 };
+    const shown = boxToView(cs, v, box);
+    expect(shown).toEqual({ ...toView(cs, v, box), width: 400, height: 240 });
+    const corner = toView(cs, v, { x: box.x + box.width, y: box.y + box.height });
+    expect(shown.x + shown.width).toBeCloseTo(corner.x, 9);
+    expect(shown.y + shown.height).toBeCloseTo(corner.y, 9);
+  });
+
   it("keeps the zoom between 100% and the maximum", () => {
     expect(clampView(cs, { zoom: 0.5, x: 0, y: 0 }).zoom).toBe(1);
     expect(clampView(cs, { zoom: 10, x: 0, y: 0 }).zoom).toBe(ZOOM_MAX);
@@ -329,6 +424,20 @@ describe("zoom", () => {
     const corner = toView(cs, v, { x: cs.leftSideWidth, y: cs.h });
     expect(corner.x).toBeCloseTo(cs.leftSideWidth, 9);
     expect(corner.y).toBeCloseTo(cs.h, 9);
+  });
+
+  it("on the larger canvas, opens at 100% as before and zooms out until all of it fills the drawing area (#304)", () => {
+    expect(zoomMin(LARGE_CANVAS)).toBe(0.5);
+    expect(clampView(cs, { zoom: 0.1, x: 50, y: 50 }, LARGE_CANVAS)).toEqual({ zoom: 0.5, x: 0, y: 0 });
+    // At the lowest zoom the corners of the canvas are the corners of the drawing area.
+    const corner = toView(cs, { zoom: 0.5, x: 0, y: 0 }, { x: cs.mappingCenterX - cs.availableWidth, y: -cs.h / 2 });
+    expect(corner.x).toBeCloseTo(cs.leftSideWidth, 9);
+    expect(corner.y).toBeCloseTo(0, 9);
+    // At 100% the rest of the canvas can be moved into view, half the drawing area each way.
+    expect(clampView(cs, { zoom: 1, x: 10_000, y: -10_000 }, LARGE_CANVAS)).toEqual({ zoom: 1, x: cs.availableWidth / 2, y: -cs.h / 2 });
+    const out = zoomAt(cs, NO_ZOOM, 0.8, { x: cs.mappingCenterX, y: cs.h / 2 }, LARGE_CANVAS);
+    expect(out.zoom).toBe(0.8);
+    expect(zoomAt(cs, out, 1, { x: cs.mappingCenterX, y: cs.h / 2 }, LARGE_CANVAS)).toEqual(NO_ZOOM);
   });
 
   it("keeps the point under a pinch or the mouse in place", () => {
@@ -403,6 +512,14 @@ describe("practice", () => {
     expect(practiceSolutionCorrect([own[0]!, ["net", "boat", 0]], own)).toBe(true);
     expect(practiceSolutionCorrect([["boat", "fish", -2], own[1]!], own)).toBe(false);
     expect(practiceSolutionCorrect([["fish", "boat", -1], own[1]!], own)).toBe(false);
+  });
+
+  it("refuses the solution with an icon on the canvas that no arrow uses (#294)", () => {
+    expect(practiceSolutionCorrect(PRACTICE_SOLUTION, undefined, ["work", "food", "money", "sleep"])).toBe(true);
+    expect(practiceSolutionCorrect(PRACTICE_SOLUTION, undefined, ["work", "food", "money", "sleep", "friends"])).toBe(false);
+    const own: [string, string, number][] = [["A", "Y", 2]];
+    expect(practiceSolutionCorrect(own, own, ["A"])).toBe(true);
+    expect(practiceSolutionCorrect(own, own, ["A", "B"])).toBe(false);
   });
 
   it("gives an own Practice task the arrows of the study", () => {
