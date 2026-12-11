@@ -192,6 +192,7 @@ body {
 /* In the bottom row of the left panel, next to the replay button (#30); the zoom buttons in the bottom right corner of the drawing area (#242). */
 .audio-toggle,
 .reminder-button,
+.faq-button,
 .zoom-button {
   position: fixed;
   z-index: 1;
@@ -203,8 +204,12 @@ body {
   cursor: pointer;
 }
 
-.audio-toggle[data-audio="off"] {
-  color: #6b7280;
+.audio-toggle img,
+.reminder-button img,
+.faq-button img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* On the drawing area, so the icons and arrows under them don't show through. */

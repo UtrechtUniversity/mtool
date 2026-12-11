@@ -1,10 +1,7 @@
-import volumeOffIcon from "@material-symbols/svg-400/outlined/volume_off.svg";
-import volumeUpIcon from "@material-symbols/svg-400/outlined/volume_up.svg";
 import fitScreenIcon from "@material-symbols/svg-400/outlined/fit_screen.svg";
 import zoomInIcon from "@material-symbols/svg-400/outlined/zoom_in.svg";
 import zoomOutIcon from "@material-symbols/svg-400/outlined/zoom_out.svg";
 // A placeholder until the icon of the design arrives (#243).
-import reminderIcon from "@material-symbols/svg-400/outlined/assignment.svg";
 import {
   audioButtonPlace,
   BarChartCanvas,
@@ -207,17 +204,11 @@ function liftedOffBarChart(button: { size: number; at: { x: number; y: number } 
   return screen === "barChartDrawing" ? button : { ...button, at: { ...button.at, y: button.at.y - button.size / 2 } };
 }
 
-type TextButton = "faq" | "help";
+/** Whether a screen has a FAQ button, an icon after question (#29). */
+const hasFaq = (s: ParticipantStudy, screen: Screen) => (screen === "mapping1" || screen === "mapping2") && !!s[screen]?.faq?.length;
 
-/** The text buttons of a screen in the right panel, from the top (#29). */
-function textButtonsOf(s: ParticipantStudy, screen: Screen): TextButton[] {
-  if (screen === "practiceMapping") return s.practice.helpText ? ["help"] : [];
-  if (screen !== "mapping1" && screen !== "mapping2") return [];
-  return s[screen]?.faq?.length ? ["faq"] : [];
-}
-
-/** Whether a screen has a Task reminder button, an icon next to replay (#243). */
-const hasReminder = (s: ParticipantStudy, screen: Screen) => (screen === "mapping1" || screen === "mapping2") && !!s[screen]?.reminder;
+/** Whether a screen has a Task reminder button, an icon next to replay (#243); on the Practice task it is Help, with the same icon. */
+const hasReminder = (s: ParticipantStudy, screen: Screen) => (screen === "practiceMapping" ? !!s.practice.helpText : (screen === "mapping1" || screen === "mapping2") && !!s[screen]?.reminder);
 
 // Increases with every build, also across page loads, so the server can keep the newest upload of a screen.
 let lastVersion = 0;
@@ -578,8 +569,8 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         useWeightedArrows: study.useWeightedArrows,
       },
       showPrevious: true,
-      textButtons: textButtonsOf(study, step).length,
       reminderButton: hasReminder(study, step),
+      faqButton: hasFaq(study, step),
       onIconLabels: (labels) => setIconLabels((all) => ({ ...all, [step]: labels })),
       onButtonLabels: (labels) => setButtonLabels((all) => ({ ...all, [step]: labels })),
       buttonLabels: labelTexts,
@@ -727,13 +718,10 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   // Also for the icon names, which the sound button silences (#295).
   const soundButton = !!instructionSound(study, screen) || screenIcons.some((i) => i.audio);
   const cs = canvasSettings(windowSize.w, windowSize.h);
-  const textButtons = textButtonsOf(study, screen);
-  const panel = rightPanelLayout(cs, textButtons.length, hasReminder(study, screen));
+  const panel = rightPanelLayout(cs, hasReminder(study, screen), hasFaq(study, screen));
   const panelBox = { left: cs.w - cs.rightSideWidth, width: cs.rightSideWidth };
   const onMappingScreen = screen === "practiceMapping" || screen === "mapping1" || screen === "mapping2";
   const audioButton = onMappingScreen ? { size: panel.iconSize, at: panel.sound } : liftedOffBarChart(audioButtonPlace(cs), screen);
-  const textButtonLabel: Record<TextButton, string> = { faq: "FAQ", help: "Help" };
-  const openTextButton: Record<TextButton, () => void> = { faq: () => setFaqOpen(true), help: () => setPracticeHelpOpen(true) };
   // With the icon size of the screen's canvas, so the zoom buttons stay clear of a fixed icon in their corner.
   const zoomIcons = screenIcons.length;
   const zoomIconSize = onMappingScreen ? factorSettings(cs, screen, zoomIcons, screen !== "practiceMapping" && !!study.customIcons).iconSize : 0;
@@ -856,7 +844,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
             style={{ left: audioButton.at.x - audioButton.size / 2, top: audioButton.at.y - audioButton.size / 2, width: audioButton.size, height: audioButton.size }}
             onClick={toggleAudio}
           >
-            <Icon icon={audioOn ? volumeUpIcon : volumeOffIcon} className="size-full" />
+            <img src={`/participant/buttons/sound-${audioOn ? "on" : "off"}.png`} alt="" />
           </button>
         </PanelTooltip>
       )}
@@ -948,22 +936,32 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         </p>
       )}
 
-      {textButtons.map((name, i) => {
-        const box = panel.text[i]!;
-        return (
-          <PanelTooltip key={name} label={textButtonLabel[name]} panel={panelBox}>
-            <Button
-              type="button"
-              variant="outline"
-              className="fixed z-1 px-1 text-sm font-normal transition-colors"
-              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
-              onClick={openTextButton[name]}
-            >
-              <span className="truncate">{textButtonLabel[name]}</span>
-            </Button>
-          </PanelTooltip>
-        );
-      })}
+      {practiceHelpText && panel.reminder && (
+        <PanelTooltip label="Help" panel={panelBox}>
+          <button
+            type="button"
+            className="reminder-button"
+            aria-label="Help"
+            style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
+            onClick={() => setPracticeHelpOpen(true)}
+          >
+            <img src="/participant/buttons/reminder.png" alt="" />
+          </button>
+        </PanelTooltip>
+      )}
+      {panel.faq && (
+        <PanelTooltip label="FAQ" panel={panelBox}>
+          <button
+            type="button"
+            className="faq-button"
+            aria-label="FAQ"
+            style={{ left: panel.faq.x - panel.iconSize / 2, top: panel.faq.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
+            onClick={() => setFaqOpen(true)}
+          >
+            <img src="/participant/buttons/faq.png" alt="" />
+          </button>
+        </PanelTooltip>
+      )}
       {faq.length > 0 && <FaqDialog faq={faq} open={faqOpen} onOpenChange={setFaqOpen} buttonClass={participantButton} />}
 
       {reminder && panel.reminder && (
@@ -976,7 +974,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
               style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
               onClick={() => setReminderOpen(true)}
             >
-              <Icon icon={reminderIcon} className="size-full" />
+              <img src="/participant/buttons/reminder.png" alt="" />
             </button>
           </PanelTooltip>
           <Dialog open={reminderOpen} onOpenChange={setReminderOpen}>
