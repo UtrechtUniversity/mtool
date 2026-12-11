@@ -32,7 +32,7 @@ packages/mapping   The mapping canvas (Fabric.js), its geometry, the bar chart, 
 packages/export    CSV export and the screenshots of Mapping screens (SVG rendered with resvg)
 packages/ui        Shared React components (shadcn/ui on Radix) and styles
 e2e/               Playwright tests
-deploy/            Dockerfiles, nginx configuration, Kubernetes manifests
+deploy/            Dockerfiles, nginx configuration, OpenShift manifests
 docs/              This documentation, changelogs and delivery notes
 ```
 
@@ -117,7 +117,7 @@ The order of the steps (`packages/mapping/src/flow.ts`): welcome, consent, intro
 - The e2e tests run against the production builds (`vite preview`) and start the API with `DEV_MAILBOX=true`, which exposes sent emails on `/api/dev/mails` so tests can follow verification links. They use the database in `DATABASE_URL`; use a separate one (for example `mtool_e2e`, migrated first), since the tests create many accounts. Stop `pnpm dev` first, or the tests reuse its API without the mailbox and fail.
 - Projects: Chromium, Firefox and WebKit for the desktop tests, an iPad and an Android tablet for touch, and `visual` for the screenshots. The screenshot baselines exist per platform: `darwin` is made locally, `linux` in CI. After an intended change of the look, update with `pnpm e2e --project=visual --update-snapshots`; CI uploads new Linux baselines as an artifact when they are missing.
 - Helpers for accounts and the canvas are in `e2e/helpers.ts` and `e2e/canvas.ts`; `canvas.ts` computes where icons and arrow buttons are, so tests can draw a model.
-- CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit and API tests, and the e2e tests on every pull request and push to `main`; only then are the images built and, on `main`, deployed to the acceptance environment.
+- CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit and API tests, and the e2e tests on every pull request and push to `main`; only then are the images built and, on `main`, pushed to GHCR, from where acc rolls them out. A GitHub release promotes them to prd (`.github/workflows/release.yml`).
 
 ## Making changes
 
