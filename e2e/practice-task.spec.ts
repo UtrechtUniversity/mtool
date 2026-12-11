@@ -95,7 +95,7 @@ test("participants pass an own Practice task only with exactly its solution, hel
   await page.clock.fastForward(1000);
   await expect(large).toBeHidden();
 
-  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await page.getByRole("button", { name: "Task reminder", exact: true }).click();
   await expect(page.getByTestId("practice-help-text")).toContainText("Draw a strong arrow from A to Y.");
   await page.getByRole("button", { name: "Close" }).click();
   // The closing animation runs on the fake clock; until it ends the dialog covers the canvas.
@@ -255,7 +255,7 @@ test("markup in the name, icons and help text of a Practice task is shown as tex
   const help = page.getByTestId("practice-help-image");
   await expect(help.locator("image")).toHaveCount(2);
   await expect(help.locator("img, script")).toHaveCount(0);
-  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await page.getByRole("button", { name: "Task reminder", exact: true }).click();
   await expect(page.getByTestId("practice-help-text")).toContainText(`Draw ${evil}`);
   expect(await ran()).toBeUndefined();
 });
@@ -265,7 +265,7 @@ test("a study without an own Practice task shows no help button or generated hel
   const id = await createStudy(page.request, studySettings({ consentText: "" }));
   await toPractice(page, id);
   await expect(page.getByTestId("practice-help-image")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Help", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Task reminder", exact: true })).toHaveCount(0);
 });
 
 test("an own Practice task without a help text shows no Help button, and with fail audio a wrong answer shows no warning text (#26)", async ({ page }) => {
@@ -275,7 +275,7 @@ test("an own Practice task without a help text shows no Help button, and with fa
   const id = await createStudy(page.request, { ...s, instructionAudio: true, practice: { ...s.practice, failFeedback: "audio", failText: "" } });
   await toPractice(page, id);
   await expect(page.getByTestId("practice-help-image")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Help", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Task reminder", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("practice-help-text")).toHaveCount(0);
 
   const l = ownLayout(1280, 720, 2);
@@ -309,7 +309,7 @@ test("an icon on the canvas that no arrow of the solution uses makes the Practic
   await expect(page.locator('[data-screen="video"]')).toBeVisible();
 });
 
-test("the Help button of an own Practice task shows its label on hover inside the right panel, like the other buttons (#244)", async ({ page }) => {
+test("the Help button of an own Practice task shows the Task reminder label on hover inside the right panel, like the other buttons (#244)", async ({ page }) => {
   await apiAccount(page.request);
   const id = await createStudy(page.request, await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" }), "Draw one arrow."));
   await toPractice(page, id);
@@ -328,10 +328,10 @@ test("the Help button of an own Practice task shows its label on hover inside th
   await page.mouse.move(600, 400);
   await expect(tooltip).toHaveCount(0);
 
-  const help = page.getByRole("button", { name: "Help", exact: true });
+  const help = page.getByRole("button", { name: "Task reminder", exact: true });
   const box = (await help.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await expect(tooltip).toHaveText("Help");
+  await expect(tooltip).toHaveText("Task reminder");
   expect(await look()).toBe(replay);
   // An icon in the place of the Task reminder, as large as replay.
   expect(Math.abs(box.x + box.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);

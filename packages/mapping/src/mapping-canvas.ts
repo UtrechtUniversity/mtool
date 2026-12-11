@@ -643,9 +643,9 @@ export class MappingCanvas {
     const box = target.getBoundingRect();
     // The margin grows with the line height of the left panel, so with few icons it reached over the bin and the
     // neighbouring icons: an arrow button's clickable area already fills its slot in height (its highlight still
-    // spans the panel), the question button stays within the gap around its row, and an icon in the left panel
-    // keeps its highlight in its own column.
-    const m = selection.kind === "question" ? Math.min(this.fs.highlightMargin, this.cs.buttonSize / 4) : this.fs.highlightMargin;
+    // spans the panel), the question button and the bin stay within the gap around their row, clear of the icons
+    // next to them, and an icon in the left panel keeps its highlight in its own column.
+    const m = selection.kind === "question" || selection.kind === "bin" ? Math.min(this.fs.highlightMargin, this.cs.buttonSize / 8) : this.fs.highlightMargin;
     const my = selection.kind === "arrowButton" ? 0 : m;
     // A zoomed icon or arrow can reach over a panel, but its highlight stays in the drawing area.
     const inDrawingArea = selection.kind === "connection" || (selection.kind === "factor" && this.isOnCanvas(selection.factor));

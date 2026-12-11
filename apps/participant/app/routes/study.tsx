@@ -869,7 +869,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         <>
           <Dialog open={practiceHelpOpen} onOpenChange={setPracticeHelpOpen}>
             <DialogContent showCloseButton={false} data-testid="practice-help-text">
-              <DialogTitle>Help</DialogTitle>
+              <DialogTitle>Task reminder</DialogTitle>
               <DialogDescription className="text-base whitespace-pre-line text-foreground">{practiceHelpText}</DialogDescription>
               <DialogFooter>
                 <DialogClose asChild>
@@ -937,11 +937,11 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       )}
 
       {practiceHelpText && panel.reminder && (
-        <PanelTooltip label="Help" panel={panelBox}>
+        <PanelTooltip label={labelTexts.reminder} panel={panelBox}>
           <button
             type="button"
             className="reminder-button"
-            aria-label="Help"
+            aria-label={labelTexts.reminder}
             style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
             onClick={() => setPracticeHelpOpen(true)}
           >

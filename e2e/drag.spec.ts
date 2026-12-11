@@ -291,6 +291,15 @@ test("a highlight stays in its own place: a selected arrow button doesn't cover 
   expect(await color({ x, y: rightPanelLayout(cs).arrowsTop - 2 })).not.toBe(HIGHLIGHT);
   await click(page, l.arrow(2));
 
+  // The selected bin is highlighted up to its own corner, not the sound button next to it, question above it or the border below it.
+  const panel = rightPanelLayout(cs);
+  await click(page, l.bin);
+  await expect.poll(() => color({ x: panel.bin.x - panel.iconSize / 2 + 2, y: panel.bin.y - panel.iconSize / 2 + 2 })).toBe(HIGHLIGHT);
+  expect(await color({ x: panel.sound.x + panel.iconSize / 2 - 2, y: panel.sound.y })).not.toBe(HIGHLIGHT);
+  expect(await color({ x: panel.bin.x, y: panel.question.y + panel.iconSize / 2 - 1 })).not.toBe(HIGHLIGHT);
+  expect(await color({ x: panel.bin.x, y: panel.divider.top })).not.toBe(HIGHLIGHT);
+  await click(page, l.bin);
+
   await click(page, l.icon(0));
   const column = cs.leftSideWidth / 3;
   const above = l.icon(0).y - l.iconSize / 2 - l.fs.highlightMargin / 4;
