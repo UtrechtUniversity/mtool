@@ -13,7 +13,7 @@ describe.runIf(process.env.DATABASE_URL)("accounts", () => {
     await conn.close();
   });
   const inject = t.app.inject.bind(t.app);
-  const lastLink = () => t.mailer.sent.at(-1)!.text.split(" ").at(-1)!;
+  const lastLink = () => t.mailer.sent.at(-1)!.text.match(/https?:\/\/\S+/)![0];
   const idAndToken = (link: string) => link.split("/").slice(-2) as [string, string];
 
   it("registers, refuses login until verified, then logs in", async () => {

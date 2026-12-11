@@ -10,7 +10,21 @@ import { hashPassword, verifyPassword } from "../services/passwords.ts";
 import { hashToken, newToken } from "../services/tokens.ts";
 
 // The reference version's verification and reset links were valid for 2 hours.
-const TOKEN_HOURS = 2;
+const TOKEN_HOURS = 24;
+
+const verificationText = (link: string) => `Hello,
+
+You have created a researcher account for M-Tool, the mental model mapping tool.
+
+To activate your account, confirm your email address using this link: ${link}
+
+The link works for ${TOKEN_HOURS} hours and can only be used once. If it has expired, sign in at www.m-tool.org and request a new one.
+
+If you did not create an M-Tool account, you can ignore this email. The account will not be activated.
+
+M-Tool
+www.m-tool.org
+`;
 
 // Messages of the reference version (lf.administration.routes).
 const NOT_VERIFIED = "Your account has not been verified! Please check your emails or click on resent verification.";
@@ -31,7 +45,7 @@ export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, conf
     const link = `${config.APP_BASE_URL}/${page}/${accountId}/${token}`;
     await mailer.send(
       purpose === "verify"
-        ? { to: email, subject: "M-Tool Account Verification", text: `Your verification link: ${link}` }
+        ? { to: email, subject: "M-Tool Account Verification", text: verificationText(link) }
         : { to: email, subject: "M-Tool Password Reset", text: `Your password reset link: ${link}` },
     );
   }

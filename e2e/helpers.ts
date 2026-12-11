@@ -14,7 +14,7 @@ export async function mailedLink(request: APIRequestContext, to: string): Promis
     const mails = (await (await request.get(`${API}/api/dev/mails`)).json()) as { to: string; text: string }[];
     const mail = mails.filter((m) => m.to === to).at(-1);
     expect(mail).toBeTruthy();
-    link = mail!.text.split(" ").at(-1)!;
+    link = mail!.text.match(/https?:\/\/\S+/)![0];
   }).toPass();
   return link;
 }

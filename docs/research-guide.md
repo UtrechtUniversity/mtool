@@ -18,8 +18,8 @@ The **admin site** is where researchers work. The **participant app** is what pa
 
 ![Login](research-guide/login.png)
 
-- **Register** with your email address and a password. You get an email with a verification link; the link is valid for 2 hours. After verifying, log in.
-- **Forgot your password?** Request a reset link on the login page. It is also valid for 2 hours.
+- **Register** with your email address and a password. You get an email with a verification link; the link is valid for 24 hours. After verifying, log in.
+- **Forgot your password?** Request a reset link on the login page. It is also valid for 24 hours.
 - You stay logged in for 2 hours.
 - Each account has its own media, studies and Practice tasks. Colleagues cannot see each other's studies; to work on one study together, share one account.
 - **Account, Cancel account** deletes the account with all its media, studies and participant data. This cannot be undone: download the data first.

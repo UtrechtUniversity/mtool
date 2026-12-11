@@ -29,7 +29,7 @@ export const uniqueEmail = () => `researcher-${process.pid}-${Date.now()}-${coun
 /** Registers, verifies and logs in a researcher; returns the session cookie. */
 export async function loggedIn(t: ReturnType<typeof testApp>, email = uniqueEmail(), password = "secret-password") {
   await t.app.inject({ method: "POST", url: "/api/accounts", payload: { email, password } });
-  const link = t.mailer.sent.at(-1)!.text.split(" ").at(-1)!;
+  const link = t.mailer.sent.at(-1)!.text.match(/https?:\/\/\S+/)![0];
   const [id, token] = link.split("/").slice(-2);
   await t.app.inject({ method: "PUT", url: "/api/accounts/verify", payload: { id, token } });
   const res = await t.app.inject({ method: "POST", url: "/api/login", payload: { email, password } });
