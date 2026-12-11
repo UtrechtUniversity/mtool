@@ -7,7 +7,7 @@ import { API, apiAccount, PARTICIPANT } from "./helpers";
 const W = 1280;
 const H = 720;
 test.use({ viewport: { width: W, height: H } });
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 function settings(): StudySettings {
@@ -28,7 +28,7 @@ function settings(): StudySettings {
   };
 }
 
-/** Clicks on the canvas, skipping the 1 s an icon stays disabled after a click (as in the reference version). */
+/** Clicks on the canvas, skipping the 300 ms an icon stays disabled after a click. */
 async function click(page: Page, p: XY) {
   await page.mouse.click(p.x, p.y);
   await page.clock.fastForward(1100);
@@ -110,16 +110,16 @@ test("a participant goes through the whole study and their model is exported", a
   await place(page, m.icon(1), b);
   await connect(page, m.arrow(-2), a, m.fixed);
   await connect(page, m.arrow(3), b, m.fixed);
-  // Select the B to Y arrow and delete it with the bin.
-  await click(page, { x: (b.x + m.fixed.x) / 2, y: (b.y + m.fixed.y) / 2 });
+  // Delete the B to Y arrow with the bin.
   await click(page, m.bin);
+  await click(page, { x: (b.x + m.fixed.x) / 2, y: (b.y + m.fixed.y) / 2 });
   await click(page, m.next);
 
   // Bar chart: bars for 1, 2 and 3; two icons on the first bar, one on the second, then one removed.
   await expect(page.locator('[data-screen="video"]')).toBeVisible();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "barChartDrawing");
-  const ax = axisSettings(canvasSettings(W, H), 3, 2);
+  const ax = axisSettings(canvasSettings(W, H), 3, 3);
   await click(page, { x: ax.iconXCenters[0]!, y: ax.iconYCenters[0]! });
   await click(page, { x: ax.iconXCenters[0]!, y: ax.iconYCenters[1]! });
   await click(page, { x: ax.iconXCenters[1]!, y: ax.iconYCenters[0]! });
@@ -144,10 +144,10 @@ test("a participant goes through the whole study and their model is exported", a
     // The total duration is a separate upload that can arrive after the bar chart.
     expect(rows[1]!.split(",")[2]).not.toBe("");
   }).toPass();
-  expect(rows[0]).toBe("User_ID,Total_Start,Total_Duration,Type,Start mapping screen,Duration mapping screen,From,To,Weight,Year,Fish,Completed,From_Custom,To_Custom,Finished_At");
+  expect(rows[0]).toBe("User_ID,Total_Start,Total_Duration,Type,Start mapping screen,Duration mapping screen,From,To,Weight,Year,Fish,Completed,Finished_At");
   const mapping = rows.filter((r) => r.includes(",mapping1,"));
   expect(mapping).toHaveLength(1);
-  expect(mapping[0]).toMatch(new RegExp(`^${userId},.*,mapping1,.*,A,Y,-2,,,yes,no,no,[^,]+ UTC \\d{4}$`));
+  expect(mapping[0]).toMatch(new RegExp(`^${userId},.*,mapping1,.*,A,Y,-2,,,yes,[^,]+ UTC \\d{4}$`));
   expect(rows.filter((r) => r.includes(",barChart,")).map((r) => r.split(",").slice(9, 11).join(","))).toEqual(["1,1", "2,1", "3,0"]);
   expect(rows[1]!.split(",")[2]).not.toBe("");
 

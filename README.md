@@ -16,6 +16,8 @@ e2e/               Playwright
 deploy/            Dockerfiles (OpenShift, non-root) and manifests
 ```
 
+Documentation for IT, the research team and developers is in [`docs/`](docs/README.md).
+
 Requirements: Node 24 (`.nvmrc`), pnpm (`corepack enable`), Docker.
 
 ```bash

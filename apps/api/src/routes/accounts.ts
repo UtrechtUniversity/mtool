@@ -36,19 +36,17 @@ export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, conf
     );
   }
 
+  const validToken = (id: string, token: string, purpose: "verify" | "reset") =>
+    and(
+      eq(accountTokens.tokenHash, hashToken(token)),
+      eq(accountTokens.accountId, id),
+      eq(accountTokens.purpose, purpose),
+      gt(accountTokens.expiresAt, new Date()),
+    );
+
   /** Uses a one-time token: true if it was valid for this account and purpose. */
   async function useToken(id: string, token: string, purpose: "verify" | "reset") {
-    const deleted = await db
-      .delete(accountTokens)
-      .where(
-        and(
-          eq(accountTokens.tokenHash, hashToken(token)),
-          eq(accountTokens.accountId, id),
-          eq(accountTokens.purpose, purpose),
-          gt(accountTokens.expiresAt, new Date()),
-        ),
-      )
-      .returning({ accountId: accountTokens.accountId });
+    const deleted = await db.delete(accountTokens).where(validToken(id, token, purpose)).returning({ accountId: accountTokens.accountId });
     return deleted.length === 1;
   }
 
@@ -133,7 +131,10 @@ export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, conf
     "/accounts/verify",
     { schema: { body: tokenAction, response: { 200: messageResponse, 400: messageResponse } } },
     async ({ body }, reply) => {
-      if (!(await useToken(body.id, body.token, "verify"))) {
+      // Kept until it expires: the verify page posts the token on every load, so a reload or a
+      // second click on the mailed link must not report a failure for a verified account.
+      const [valid] = await db.select().from(accountTokens).where(validToken(body.id, body.token, "verify"));
+      if (!valid) {
         return reply.code(400).send({ message: "Account could not be verified!" });
       }
       await db.update(accounts).set({ verified: true }).where(eq(accounts.id, body.id));

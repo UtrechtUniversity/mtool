@@ -57,6 +57,13 @@
       "when": 1796239796588,
       "tag": "0007_fixed_icon_names",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796847189215,
+      "tag": "0008_study_updated_at",
+      "breakpoints": true
     }
   ]
 }

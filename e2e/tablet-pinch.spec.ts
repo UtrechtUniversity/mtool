@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { click, connect, createStudy, drag, exportRows, layout, place, publicFile, studySettings, submit, uploadMedia, waitForCanvas } from "./canvas";
 import { ADMIN, apiAccount, PARTICIPANT } from "./helpers";
 
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 // Runs in the "android-tablet" project: Playwright only has multi-touch through the Chrome DevTools Protocol,
@@ -24,7 +24,7 @@ test("a two-finger pinch on a tablet zooms the Mapping screen without moving the
   await place(page, l.icon(0), a, true);
   // With an icon selected, an empty tap moves it there; the first finger of a pinch must not.
   await click(page, a, true);
-  await expect(page.getByRole("button", { name: "Zoom out", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Reset zoom", exact: true })).toBeDisabled();
 
   const cdp = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: XY[]) =>
@@ -41,9 +41,9 @@ test("a two-finger pinch on a tablet zooms the Mapping screen without moving the
   await touch("touchEnd", []);
   await page.clock.fastForward(1100);
 
-  await expect(page.getByRole("button", { name: "Zoom out", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Reset zoom", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Reset zoom", exact: true }).tap();
-  await expect(page.getByRole("button", { name: "Zoom out", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Reset zoom", exact: true })).toBeDisabled();
   // At 100% the icon is where it was placed, and the pinch drew no arrow.
   await connect(page, l.arrow(1), a, l.fixed, true);
   await click(page, l.next, true);

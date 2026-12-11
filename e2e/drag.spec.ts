@@ -1,19 +1,14 @@
-import { rightPanelLayout, type XY } from "@mtool/mapping";
+import { rightPanelLayout, ZOOM_STEP, type XY } from "@mtool/mapping";
 import type { PlaceIcons } from "@mtool/schemas";
 import { devices, expect, test, type Page } from "@playwright/test";
-import { click, connect, createStudy, drag, exportRows, layout, pixelBox, place, studySettings, waitForCanvas } from "./canvas";
+import { at, click, connect, createStudy, drag, exportRows, layout, pixelBox, place, practiceSpots, solvePractice as solve, studySettings, waitForCanvas } from "./canvas";
 import { apiAccount, PARTICIPANT } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 const arrows = (rows: string[]) => rows.filter((r) => r.includes(",mapping1,")).map((r) => r.split(",").slice(6, 9).join(","));
-
-const at = (page: Page, fx: number, fy: number) => {
-  const { width, height } = page.viewportSize()!;
-  return { x: width * fx, y: height * fy };
-};
 
 const around = (p: XY, half: number) => ({ left: p.x - half, top: p.y - half, right: p.x + half, bottom: p.y + half });
 
@@ -41,28 +36,12 @@ const drawnAt = async (page: Page, step: string, p: XY, iconSize: number) => (aw
  */
 async function solvePractice(page: Page, touch: boolean, way: PlaceIcons) {
   const p = layout(page, "practiceMapping", 5);
-  const work = at(page, 0.33, 0.62);
-  const money = at(page, 0.5, 0.62);
-  const food = at(page, 0.6, 0.45);
-  const sleep = at(page, 0.55, 0.85);
-  const target = at(page, 0.72, 0.62);
+  const { work } = practiceSpots(page);
   await put(otherWay(way))(page, p.icon(0), work, touch);
   expect(await drawnAt(page, "practiceMapping", work, p.iconSize)).toBe(false);
   // An empty spot of the left panel drops the selection that a click on the icon may have made.
   await click(page, { x: p.cs.leftSideWidth / 2, y: p.cs.h - 5 }, touch);
-
-  await put(way)(page, p.icon(0), work, touch);
-  await put(way)(page, p.icon(1), food, touch);
-  await put(way)(page, p.icon(2), money, touch);
-  await put(way)(page, p.icon(3), sleep, touch);
-  await drag(page, p.fixed, target, touch);
-  await connect(page, p.arrow(3), food, target, touch);
-  await connect(page, p.arrow(2), work, money, touch);
-  await connect(page, p.arrow(2), money, target, touch);
-  await connect(page, p.arrow(1), sleep, target, touch);
-  await click(page, p.next, touch);
-  // Only a correct model leads on to the video of the first Mapping screen.
-  await expect(page.locator('[data-screen="video"]')).toBeVisible();
+  await solve(page, touch, put(way));
 }
 
 /**
@@ -98,6 +77,65 @@ async function drawModel(page: Page, way: PlaceIcons, touch = false) {
   return exportRows(page.request, id, (r) => expect(arrows(r)).toHaveLength(3));
 }
 
+/**
+ * Places an icon, then checks that a click on an empty spot cancels its selection, also as the start of an arrow, and
+ * moves nothing, that a second click soon after the first drops its highlight, and that the same press arriving twice
+ * within 300 ms selects once (#264).
+ */
+async function cancelSelection(page: Page, practice: boolean, touch: boolean, way: PlaceIcons) {
+  await openMapping(page, practice, touch, way);
+  const step = practice ? "practiceMapping" : "mapping1";
+  const l = layout(page, step, practice ? 5 : 3);
+  const a = at(page, 0.33, 0.62);
+  const empty = at(page, 0.5, 0.85);
+  await put(way)(page, l.icon(0), a, touch);
+  const color = (p: XY) =>
+    page.locator(`[data-screen="${step}"] canvas.lower-canvas`).evaluate((el: HTMLCanvasElement, q: XY) => {
+      const r = el.width / el.clientWidth;
+      return Array.from(el.getContext("2d")!.getImageData(Math.round(q.x * r), Math.round(q.y * r), 1, 1).data).join(",");
+    }, p);
+  const highlighted = async () => (await color({ x: a.x, y: a.y - l.iconSize / 2 - l.fs.highlightMargin / 4 })) === "135,206,250,255";
+  const stayed = async () => {
+    expect(await drawnAt(page, step, a, l.iconSize)).toBe(true);
+    expect(await drawnAt(page, step, empty, l.iconSize)).toBe(false);
+  };
+
+  await click(page, a, touch);
+  expect(await highlighted()).toBe(true);
+  await click(page, empty, touch);
+  expect(await highlighted()).toBe(false);
+  await stayed();
+
+  await click(page, l.arrow(2), touch);
+  await click(page, a, touch);
+  expect(await highlighted()).toBe(true);
+  await click(page, empty, touch);
+  expect(await highlighted()).toBe(false);
+  await stayed();
+  await click(page, l.arrow(2), touch);
+
+  const press = () => (touch ? page.touchscreen.tap(a.x, a.y) : page.mouse.click(a.x, a.y));
+  await press();
+  await page.clock.runFor(400);
+  expect(await highlighted()).toBe(true);
+  await press();
+  await page.clock.fastForward(1100);
+  expect(await highlighted()).toBe(false);
+  // The same press arriving twice within 300 ms, such as a tap and the mouse click a browser may send after it, selects once.
+  await press();
+  await page.clock.runFor(100);
+  await press();
+  if (touch) await page.mouse.click(a.x, a.y);
+  await page.clock.fastForward(1100);
+  expect(await highlighted()).toBe(true);
+  await click(page, empty, touch);
+  expect(await highlighted()).toBe(false);
+  // Dragging still moves it.
+  await drag(page, a, empty, touch);
+  expect(await drawnAt(page, step, a, l.iconSize)).toBe(false);
+  expect(await drawnAt(page, step, empty, l.iconSize)).toBe(true);
+}
+
 test("icons are dragged from the left panel onto the canvas, and placed icons are dragged elsewhere (#15)", async ({ page }) => {
   const id = await openMapping(page, false, false);
   const l = layout(page, "mapping1", 3);
@@ -127,13 +165,70 @@ test("icons are dragged from the left panel onto the canvas, and placed icons ar
 for (const way of ["drag", "click"] as const) {
   test(`with ${way === "drag" ? "dragging" : "clicking"} chosen only that way places icons, placed icons move by dragging, and the export is the same (#28)`, async ({ page }) => {
     const rows = await drawModel(page, way);
-    expect(rows[0]).toBe("User_ID,Total_Start,Total_Duration,Type,Start mapping screen,Duration mapping screen,From,To,Weight,Completed,From_Custom,To_Custom,Finished_At");
+    expect(rows[0]).toBe("User_ID,Total_Start,Total_Duration,Type,Start mapping screen,Duration mapping screen,From,To,Weight,Completed,Finished_At");
     expect(arrows(rows)).toEqual(["A,Y,2", "B,A,-1", "C,Y,1"]);
   });
 
   test(`the Practice task with ${way === "drag" ? "dragging" : "clicking"} chosen is solved only that way (#28)`, async ({ page }) => {
     await openMapping(page, true, false, way);
     await solvePractice(page, false, way);
+  });
+}
+
+for (const way of ["drag", "click"] as const) {
+  test(`an icon ${way === "drag" ? "dropped" : "placed"} on the border of the left panel goes completely onto the canvas (#265)`, async ({ page }) => {
+    await openMapping(page, false, false, way);
+    const l = layout(page, "mapping1", 3);
+    const y = l.cs.h / 2;
+    const clear = l.cs.leftSideWidth + l.cs.borderWidth + l.iconSize / 2;
+    const middle = { x: 500, y };
+    const drawnBetweenPanels = () => pixelBox(page, "mapping1", { left: l.cs.leftSideWidth + 4, top: y - l.iconSize, right: l.fixed.x - l.iconSize, bottom: y + l.iconSize }, "notWhite");
+
+    await put(way)(page, l.icon(0), { x: l.cs.leftSideWidth + 5, y });
+    const onBorder = await drawnBetweenPanels();
+    await drag(page, { x: clear, y }, middle);
+    const inMiddle = await drawnBetweenPanels();
+    expect(onBorder).not.toBeNull();
+    expect(inMiddle).not.toBeNull();
+    // Its right edge is where it is for the same icon in the middle, relative to the centre: the icon was moved clear of the border.
+    expect(Math.abs(onBorder!.right - clear - (inMiddle!.right - middle.x))).toBeLessThan(2);
+  });
+}
+
+for (const way of ["drag", "click"] as const) {
+  test(`zoomed in, an icon ${way === "drag" ? "dropped" : "placed"} on the border of the left panel goes completely onto the canvas (#265)`, async ({ page }) => {
+    await openMapping(page, false, false, way);
+    const l = layout(page, "mapping1", 3);
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const size = l.iconSize * ZOOM_STEP;
+    const y = l.cs.h / 2;
+    const clear = l.cs.leftSideWidth + l.cs.borderWidth + size / 2;
+    const middle = { x: 500, y };
+    const drawnNear = (x: number) => pixelBox(page, "mapping1", { left: Math.max(l.cs.leftSideWidth + 4, x - size), top: y - size, right: x + size, bottom: y + size }, "notWhite");
+
+    await put(way)(page, l.icon(0), { x: l.cs.leftSideWidth + 5, y });
+    const onBorder = await drawnNear(clear);
+    await drag(page, { x: clear, y }, middle);
+    const inMiddle = await drawnNear(middle.x);
+    expect(onBorder).not.toBeNull();
+    expect(inMiddle).not.toBeNull();
+    expect(Math.abs(onBorder!.right - clear - (inMiddle!.right - middle.x))).toBeLessThan(2);
+  });
+}
+
+for (const way of ["drag", "click"] as const) {
+  test(`an icon ${way === "drag" ? "dropped" : "placed"} on the border of the left panel stays where it was released when the place clear of the border is taken (#265)`, async ({ page }) => {
+    await openMapping(page, false, false, way);
+    const l = layout(page, "mapping1", 3);
+    // Above the row of icons in the left panel, which count as taken places too.
+    const y = l.cs.h / 2 - 1.5 * l.iconSize;
+    const released = { x: l.cs.leftSideWidth + 5, y };
+    // Far enough from the released point, too close to the place clear of the border.
+    await put(way)(page, l.icon(1), { x: released.x + 0.8 * l.iconSize, y: y + 0.7 * l.iconSize });
+
+    await put(way)(page, l.icon(0), released);
+    const drawn = await pixelBox(page, "mapping1", { left: l.cs.leftSideWidth + 4, top: y - l.iconSize / 2, right: released.x + l.iconSize / 2, bottom: y }, "notWhite");
+    expect(drawn).not.toBeNull();
   });
 }
 
@@ -168,6 +263,14 @@ test("arrows are drawn by clicking: the start is highlighted, the end draws the 
   const rows = await exportRows(page.request, id, (r) => expect(arrows(r)).toHaveLength(1));
   expect(arrows(rows)).toEqual(["A,B,2"]);
 });
+
+for (const way of ["drag", "click"] as const) {
+  for (const practice of [false, true]) {
+    test(`with ${way === "drag" ? "dragging" : "clicking"} chosen a click on an empty spot of ${practice ? "the Practice task" : "a Mapping screen"} cancels the selected icon at once and moves nothing (#264)`, async ({ page }) => {
+      await cancelSelection(page, practice, false, way);
+    });
+  }
+}
 
 test("a highlight stays in its own place: a selected arrow button doesn't cover the bin, nor a selected icon in the left panel the icons next to it", async ({ page }) => {
   await openMapping(page, false, false, "click");
@@ -237,5 +340,11 @@ test.describe("by touch on an Android tablet", () => {
       await openMapping(page, true, true, way);
       await solvePractice(page, true, way);
     });
+
+    for (const practice of [false, true]) {
+      test(`with ${way === "drag" ? "dragging" : "tapping"} chosen a tap on an empty spot of ${practice ? "the Practice task" : "a Mapping screen"} cancels the selected icon at once and moves nothing (#264)`, async ({ page }) => {
+        await cancelSelection(page, practice, true, way);
+      });
+    }
   }
 });

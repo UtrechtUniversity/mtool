@@ -43,8 +43,8 @@ test("admin screens", async ({ page }) => {
 
   await page.goto(`${ADMIN}/study/overview`);
   await expect(page.getByRole("row", { name: /Demonstration/ })).toBeVisible();
-  // Creation dates change every run.
-  await expect.soft(page).toHaveScreenshot("study-overview.png", { ...options, mask: [page.locator("td:nth-child(3)")] });
+  // Creation and update dates change every run.
+  await expect.soft(page).toHaveScreenshot("study-overview.png", { ...options, mask: [page.locator("td:nth-child(3), td:nth-child(4)")] });
 
   await page.goto(`${ADMIN}/media/overview`);
   await page.getByRole("button", { name: "Preview food" }).click();
@@ -101,9 +101,21 @@ test("participant screens", async ({ page }) => {
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "barChartDrawing");
-  const { ax } = barChartLayout(page, 6, 4);
+  const { ax } = barChartLayout(page, 6, 5);
   await page.mouse.click(ax.iconXCenters[0]!, ax.iconYCenters[0]!);
   await page.mouse.click(ax.iconXCenters[2]!, ax.iconYCenters[0]!);
   await page.waitForTimeout(500);
   await expect.soft(page).toHaveScreenshot("p-bar-chart.png", options);
+});
+
+test("offline screen", async ({ page }) => {
+  // The page scrolls inside its own container, so the viewport is made tall enough for all of it.
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await page.goto(`${PARTICIPANT}/offline`);
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+  await expect(page.getByText("The app is being saved on this device")).toBeHidden({ timeout: 30_000 });
+  await expect.soft(page).toHaveScreenshot("offline.png", { ...options, fullPage: true });
+  // The steps and the table also fit on a phone (#245).
+  await page.setViewportSize({ width: 390, height: 2000 });
+  await expect.soft(page).toHaveScreenshot("offline-phone.png", { ...options, fullPage: true });
 });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fixedIconPosition, instructionKind, placeIcons } from "./study.ts";
+import { buttonLabelKey, fixedIconPosition, instructionKind, placeIcons } from "./study.ts";
 
 // What the participant app gets of a study (`adjust-settings` in mtool_web/participant.clj
 // plus the texts that participant.html rendered on the server).
@@ -70,8 +70,14 @@ export const participantPracticeTask = z.object({
   // "" when the task has no fixed icon.
   fixedIcon: z.string(),
   fixedIconName: z.string(),
+  // Absent: PRACTICE_FIXED_ICON_POSITION, for tasks saved before #270 and studies stored offline before it.
+  fixedIconPosition: fixedIconPosition.optional(),
   positions: z.record(z.string(), z.object({ x: z.number(), y: z.number() })),
   solution: z.array(z.tuple([z.string(), z.string(), z.number().int()])),
+  // The arrow buttons of the task (#267); absent: the study's. Optional also because studies stored offline before it have none.
+  arrows: z
+    .object({ usePositiveArrows: z.boolean(), useNegativeArrows: z.boolean(), useDoubleHeadedArrows: z.boolean(), useWeightedArrows: z.boolean() })
+    .optional(),
 });
 export type ParticipantPracticeTask = z.infer<typeof participantPracticeTask>;
 
@@ -97,6 +103,8 @@ export const participantStudy = z.object({
   // The messages of the direction check (#36); optional because studies stored offline before it have none.
   directionErrorMessage: z.string().optional(),
   pathErrorMessage: z.string().optional(),
+  // The hover labels of the right panel (#300); optional because studies stored offline before it have none, which means the defaults.
+  buttonLabels: z.partialRecord(buttonLabelKey, z.string()).optional(),
   mapping1: participantMapping.nullable(),
   mapping2: participantMapping.nullable(),
   barChart: participantBarChart.nullable(),
@@ -124,11 +132,13 @@ export type ParticipantStudy = z.infer<typeof participantStudy>;
 // structured, so icon names with hyphens, commas or quotes survive.
 export const connection = z.tuple([z.string(), z.string(), z.number().int()]);
 // Centre and size of each icon in CSS pixels on a canvas of `width` by `height`, so the screen
-// can be drawn again for the screenshots. Results of the reference version have none.
+// can be drawn again for the screenshots. Results of the reference version have none. `placed`: on
+// the canvas rather than in the left panel; absent before the larger canvas (#304), when an icon
+// right of the left panel was on the canvas.
 export const mappingLayout = z.object({
   width: z.number().positive(),
   height: z.number().positive(),
-  icons: z.array(z.object({ name: z.string(), fixed: z.boolean(), start: z.boolean().optional(), custom: z.boolean().optional(), x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive() })).max(1000),
+  icons: z.array(z.object({ name: z.string(), fixed: z.boolean(), start: z.boolean().optional(), custom: z.boolean().optional(), placed: z.boolean().optional(), x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive() })).max(1000),
 });
 export type MappingLayout = z.infer<typeof mappingLayout>;
 export const mappingResult = z.object({

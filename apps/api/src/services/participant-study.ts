@@ -1,4 +1,4 @@
-import { absoluteUrl, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_PATH_ERROR_MESSAGE, type InstructionKind, type Mapping, type ParticipantMapping, type ParticipantStudy, type PracticeTask, type StudySettings } from "@mtool/schemas";
+import { absoluteUrl, buttonLabelsWithDefaults, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_PATH_ERROR_MESSAGE, type InstructionKind, type Mapping, type ParticipantMapping, type ParticipantStudy, type PracticeTask, type StudySettings } from "@mtool/schemas";
 
 const isSet = (s: string) => s.trim() !== "";
 
@@ -59,6 +59,7 @@ export function toParticipantStudy(id: string, s: StudySettings, imageNames: Ima
     placeIcons: s.placeIcons ?? "drag",
     directionErrorMessage: s.directionErrorMessage || DEFAULT_DIRECTION_ERROR_MESSAGE,
     pathErrorMessage: s.pathErrorMessage || DEFAULT_PATH_ERROR_MESSAGE,
+    buttonLabels: buttonLabelsWithDefaults(s.buttonLabels),
     mapping1: participantMapping(s.mapping1, imageNames),
     mapping2: participantMapping(s.mapping2, imageNames),
     barChart: s.barChart && {
@@ -87,8 +88,15 @@ export function toParticipantStudy(id: string, s: StudySettings, imageNames: Ima
             icons: task.icons.map((i) => ({ name: i.name, image: i.image.link, audio: i.audio?.link ?? "", label: "" })),
             fixedIcon: task.fixedIcon.image.link,
             fixedIconName: task.fixedIcon.name,
+            fixedIconPosition: task.fixedIcon.position,
             positions: task.positions,
             solution: task.solution,
+            arrows: task.arrows && {
+              usePositiveArrows: task.arrows.positiveArrows,
+              useNegativeArrows: task.arrows.negativeArrows,
+              useDoubleHeadedArrows: task.arrows.doubleHeadedArrows,
+              useWeightedArrows: task.arrows.weightedArrows,
+            },
           }
         : null,
     },

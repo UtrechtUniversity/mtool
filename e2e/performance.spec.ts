@@ -252,7 +252,7 @@ test("offline version: screens open within 1 s, and a session is saved and synce
   await page.getByRole("button", { name: "Log in" }).click();
   const row = page.locator(`tr[data-study="${id}"]`);
   await expect(page.getByText("The app is being saved on this device")).toBeHidden({ timeout: 30_000 });
-  await row.getByRole("button", { name: "Download study" }).click();
+  await row.getByRole("button", { name: "Download", exact: true }).click();
   await expect(row.getByText(/^Downloaded /)).toBeVisible({ timeout: 60_000 });
 
   await context.setOffline(true);

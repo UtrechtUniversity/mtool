@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { click, connect, createStudy, exportRows, layout, pixelBox, place, spyOnMedia, studySettings, submit, waitForCanvas } from "./canvas";
 import { apiAccount, PARTICIPANT } from "./helpers";
 
-// A fake clock lets `click` skip the 1 s an icon stays disabled instead of sleeping through it.
+// A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
 
 const SIZES = [

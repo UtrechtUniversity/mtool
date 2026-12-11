@@ -1,5 +1,5 @@
 import { detectMediaType, mediaEntry, mediaFolder, mediaType, messageResponse } from "@mtool/schemas";
-import { and, eq, ne, type SQL, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { accountOf, requireAccount } from "../auth.ts";
 import { media, mediaFolders, practiceTasks, studies } from "../db/schema.ts";
-import type { Db } from "../db/client.ts";
+import { lockAccount, type Db } from "../db/client.ts";
 import type { Deps } from "../deps.ts";
 
 export const mediaLink = (accountId: string, filename: string) => `/api/files/${accountId}/${encodeURIComponent(filename)}`;
@@ -53,7 +53,7 @@ async function uniqueFolder<T>(write: () => Promise<T[]>): Promise<T | undefined
 }
 
 // Moves are checked against the whole folder tree, so concurrent changes to one researcher's tree must not interleave.
-const lockFolders = (tx: { execute: (query: SQL) => Promise<unknown> }, accountId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${accountId}))`);
+const lockFolders = lockAccount;
 
 export const mediaRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, config }) => {
   app.addHook("preHandler", requireAccount);

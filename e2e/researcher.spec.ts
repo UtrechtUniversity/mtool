@@ -1,4 +1,4 @@
-import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE } from "@mtool/schemas";
+import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newBarChart, type StudySettings } from "@mtool/schemas";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -31,7 +31,11 @@ test("register, verify and log in", async ({ page }) => {
   await page.getByRole("button", { name: "Resent verification" }).click();
   await expect(page.getByRole("heading", { name: "Resend activation" })).toBeVisible();
 
-  await page.goto(await mailedLink(page.request, email));
+  const link = await mailedLink(page.request, email);
+  await page.goto(link);
+  await expect(page.getByText("Your account is now verified.")).toBeVisible();
+  // Opening the link again still confirms (#115).
+  await page.goto(link);
   await expect(page.getByText("Your account is now verified.")).toBeVisible();
   await page.getByRole("navigation").getByRole("link", { name: "Log in" }).click();
   await page.getByPlaceholder("Your Email").fill(email);
@@ -84,11 +88,14 @@ test("upload, preview and delete media", async ({ page }) => {
   await expect(page.getByRole("radio")).toHaveCount(0);
   await upload.click();
   await expect(page.getByText("File successfully uploaded!")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Media Overview" })).toBeVisible();
 
+  await page.getByRole("link", { name: "Upload media" }).click();
   await page.getByLabel("File").setInputFiles(image);
   await page.getByLabel("Name").fill("food icon");
   await page.getByRole("button", { name: "Upload media" }).click();
   await expect(page.getByText("User media with given name and type has already been uploaded!")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New Media" })).toBeVisible();
 
   await page.getByRole("button", { name: "Cancel" }).click();
   const table = page.getByRole("table", { name: "Media Overview" });
@@ -103,6 +110,38 @@ test("upload, preview and delete media", async ({ page }) => {
   await page.getByRole("button", { name: "Delete food icon" }).click();
   await expect(page.getByText("Successfully deleted file!")).toBeVisible();
   await expect(table.getByRole("row")).toHaveCount(1);
+});
+
+test("after an upload Media overview shows the folder the file went into (#277)", async ({ page }) => {
+  await apiAccount(page.request);
+  const folder = (await (await page.request.post(`${API}/api/media-folders`, { data: { name: "Icons" } })).json()) as { id: string };
+  await page.goto(`${ADMIN}/media/overview?folder=${folder.id}`);
+  await page.getByRole("link", { name: "Upload media" }).click();
+  await page.getByLabel("File").setInputFiles(image);
+  await page.getByLabel("Name").fill("food icon");
+  await page.getByRole("button", { name: "Upload media" }).click();
+  await expect(page.getByText("File successfully uploaded!")).toBeVisible();
+  await expect(page).toHaveURL(`${ADMIN}/media/overview?folder=${folder.id}`);
+  const table = page.getByRole("table", { name: "Media Overview" });
+  await expect(table.getByRole("row", { name: /food\.png food icon image/ })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Media folders" }).getByRole("button", { name: "Icons" })).toHaveAttribute("aria-current", "true");
+
+  await page.goto(`${ADMIN}/media/upload`);
+  await page.getByLabel("File").setInputFiles(publicFile("/participant/images/money.png"));
+  await page.getByLabel("Name").fill("money icon");
+  await page.getByRole("button", { name: "Upload media" }).click();
+  await expect(page).toHaveURL(`${ADMIN}/media/overview`);
+  await expect(table.getByRole("row", { name: /money\.png money icon image/ })).toBeVisible();
+
+  const other = (await (await page.request.post(`${API}/api/media-folders`, { data: { name: "Sounds" } })).json()) as { id: string };
+  await page.goto(`${ADMIN}/media/upload?folder=${folder.id}`);
+  await page.getByLabel("File").setInputFiles(publicFile("/participant/images/A.png"));
+  await page.getByLabel("Name").fill("letter icon");
+  await page.getByRole("button", { name: "Folder" }).click();
+  await page.getByRole("menuitem", { name: "Media / Sounds" }).click();
+  await page.getByRole("button", { name: "Upload media" }).click();
+  await expect(page).toHaveURL(`${ADMIN}/media/overview?folder=${other.id}`);
+  await expect(table.getByRole("row", { name: /A\.png letter icon image/ })).toBeVisible();
 });
 
 test("search and rename media; a study using it keeps working", async ({ page }) => {
@@ -155,7 +194,7 @@ test("renaming media leaves the export of a study that uses it unchanged, also f
   settings.mapping1!.fixedIcon = { ...settings.mapping1!.fixedIcon, image: { link: sea.link } };
   const id = await createStudy(page.request, settings);
   const model = (rows: string[]) => rows.filter((r) => r.includes(",mapping1,")).map((r) => r.split(",").slice(6, 9).join(","));
-  const finished = (rows: string[]) => rows.filter((r) => r.includes(",mapping1,") && /,yes,no,no,[^,]+$/.test(r));
+  const finished = (rows: string[]) => rows.filter((r) => r.includes(",mapping1,") && /,yes,[^,]+$/.test(r));
 
   const participate = async (n: number) => {
     await page.goto(`${PARTICIPANT}/studies/${id}?persist=false`);
@@ -303,6 +342,38 @@ test("organise media in folders and pick a file from its folder in Study creatio
   await expect(table.getByRole("row", { name: /food\.png Meal/ })).toBeVisible();
 });
 
+test("Media overview shows the folder of each file, also in search results from all folders (#278)", async ({ page }) => {
+  await apiAccount(page.request);
+  await uploadMedia(page.request, "food icon", "image", image);
+  const money = await uploadMedia(page.request, "money", "image", publicFile("/participant/images/money.png"));
+  const folder = async (name: string, parentId?: string) =>
+    ((await (await page.request.post(`${API}/api/media-folders`, { data: { name, parentId } })).json()) as { id: string }).id;
+  const icons = await folder("Icons", await folder("Fish stock"));
+  await page.request.patch(`${API}/api/media/${money.id}`, { data: { folderId: icons } });
+
+  await page.goto(`${ADMIN}/media/overview`);
+  const table = page.getByRole("table", { name: "Media Overview" });
+  const folderOf = (name: string) => table.getByRole("row", { name: new RegExp(name) }).getByRole("cell").nth(5);
+  await expect(table.getByRole("columnheader", { name: "Folder" })).toBeVisible();
+  await expect(folderOf("food icon")).toHaveText("Media");
+
+  await page.getByRole("searchbox", { name: "Search media" }).fill("image");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(folderOf("food icon")).toHaveText("Media");
+  await expect(folderOf("money")).toHaveText("Media / Fish stock / Icons");
+  await expect(folderOf("money").getByTitle("Media / Fish stock / Icons")).toBeVisible();
+
+  // Sorting by folder puts the files of the top level first.
+  await table.getByRole("columnheader", { name: "Folder" }).click();
+  await expect(table.getByRole("row").nth(1)).toContainText("food icon");
+  await table.getByRole("columnheader", { name: "Folder" }).click();
+  await expect(table.getByRole("row").nth(1)).toContainText("money");
+
+  await page.getByRole("searchbox", { name: "Search media" }).fill("");
+  await page.getByRole("navigation", { name: "Media folders" }).getByRole("button", { name: "Icons" }).click();
+  await expect(folderOf("money")).toHaveText("Media / Fish stock / Icons");
+});
+
 test("a name too long for its column is cut off and shown in full on hover", async ({ page }) => {
   await apiAccount(page.request);
   const name = "food icon for the practice task of the fisheries study in the north sea";
@@ -313,8 +384,9 @@ test("a name too long for its column is cut off and shown in full on hover", asy
   await expect(cell).toHaveText(name);
   expect(await cell.evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis")).toBe(true);
 
-  // File name and Name get more width than the other columns (#201), also next to the folders: the
-  // fixed columns take 480 px, with the four buttons in one column.
+  // File name and Name share the width left by the fixed columns (#201), also next to the folders: these take
+  // 600 px, with the four buttons in one column. Since the Folder column (#278) that is less than the widest
+  // fixed columns; a column can be dragged wider (#241).
   for (const width of [1920, 1280]) {
     await page.setViewportSize({ width, height: 720 });
     const widths = await page
@@ -322,8 +394,8 @@ test("a name too long for its column is cut off and shown in full on hover", asy
       .getByRole("columnheader")
       .evaluateAll((headers) => headers.map((h) => [h.textContent?.trim() ?? "", h.getBoundingClientRect().width] as const));
     const of = (name: string) => widths.find(([n]) => n === name)![1];
-    const others = widths.filter(([n]) => n !== "File name" && n !== "Name").map(([, w]) => w);
-    for (const name of ["File name", "Name"]) expect(of(name)).toBeGreaterThan(Math.max(...others));
+    expect(of("File name")).toBeCloseTo(of("Name"), 0);
+    for (const name of ["File name", "Name"]) expect(of(name)).toBeGreaterThan(Math.max(of("Type"), of("Note")));
   }
 });
 
@@ -336,8 +408,8 @@ test("in Media and Study overview, a column gets wider or narrower by dragging t
   await page.setViewportSize({ width: 1280, height: 720 });
 
   for (const [url, label, text, textColumn, fixed] of [
-    [`${ADMIN}/media/overview`, "Media Overview", name, "Name", { Type: 80, Note: 100, "Added at": 140, "": 160 }],
-    [`${ADMIN}/study/overview`, "Study Overview", description, "Description", { "Created at": 175 }],
+    [`${ADMIN}/media/overview`, "Media Overview", name, "Name", { Type: 80, Note: 100, "Added at": 140, Folder: 120, "": 160 }],
+    [`${ADMIN}/study/overview`, "Study Overview", description, "Description", { "Created at": 175, "Updated at": 190, Actions: 310 }],
   ] as const) {
     await page.goto(url);
     const table = page.getByRole("table", { name: label });
@@ -372,13 +444,16 @@ test("in Media and Study overview, a column gets wider or narrower by dragging t
     // Wider with the mouse: the long text fits, the other columns keep their width, and nothing is sorted or selected.
     const dx = (await dragBorder(header, 400)) + (await dragBorder(header, 400));
     const wider = await widths();
-    expect(wider[textColumn]).toBeCloseTo(before[textColumn]! + dx, 0);
+    // Firefox and WebKit move the mouse to whole pixels, so with a column of a fractional width the two drags can be a pixel off.
+    expect(Math.abs(wider[textColumn]! - (before[textColumn]! + dx))).toBeLessThanOrEqual(1);
     for (const column of Object.keys(before)) if (column !== textColumn) expect(wider[column]).toBeCloseTo(before[column]!, 0);
     expect(await cutOff()).toBe(false);
     await expect(header).not.toHaveAttribute("aria-sort");
     expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
 
     // As narrow as it goes, the header still shows in full next to the border and the text is cut off with "..." again.
+    // Twice, as scrolling the border into view can leave it halfway across the window.
+    await dragBorder(header, -2000);
     await dragBorder(header, -2000);
     const narrow = (await header.boundingBox())!.width;
     expect(narrow).toBeGreaterThan(40);
@@ -399,6 +474,34 @@ test("in Media and Study overview, a column gets wider or narrower by dragging t
       await button.click({ trial: true });
     }
   }
+});
+
+test("Study overview shows when each study was last saved, and a session of a participant doesn't change it (#279)", async ({ page }) => {
+  await apiAccount(page.request);
+  const fish = await createStudy(page.request, studySettings({ topic: "Fish stock" }));
+  await createStudy(page.request, studySettings({ topic: "Wind energy" }));
+  const session = { id: "p1", startedAt: new Date().toISOString(), duration: 9, finishedAt: new Date().toISOString() };
+  expect((await page.request.post(`${API}/api/session-data`, { data: { studyId: fish, session } })).ok()).toBe(true);
+
+  await page.goto(`${ADMIN}/study/overview`);
+  const table = page.getByRole("table", { name: "Study Overview" });
+  const header = table.getByRole("columnheader", { name: "Updated at" });
+  const names = () => table.locator("tbody tr").evaluateAll((rows) => rows.map((r) => (r as HTMLTableRowElement).cells[0]!.textContent));
+  const updated = table.getByRole("row", { name: /Fish stock/ }).getByRole("cell").nth(3);
+  await expect(updated).toHaveText(/^\w{3} \w{3} \d{2} \d{4} \d{1,2}:\d{2}/);
+  // The date and time fit the column, without "...".
+  expect(await updated.locator("div").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await header.click();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  expect(await names()).toEqual(["Fish stock", "Wind energy"]);
+
+  await page.goto(`${ADMIN}/study/edit/${fish}`);
+  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  await page.goto(`${ADMIN}/study/overview`);
+  await header.click();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  expect(await names()).toEqual(["Wind energy", "Fish stock"]);
 });
 
 test("a column of buttons made narrow while a Media search finds nothing is wide enough for its buttons again once rows are back (#241)", async ({ page }) => {
@@ -734,11 +837,12 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   const movable = screen1.getByRole("checkbox", { name: "Fixed icon of Mapping Screen 1 movable" });
   await expect(movable).not.toBeChecked();
   await movable.check();
-  await expect(screen1.getByRole("group")).toHaveCount(16);
-  await screen1.getByRole("button", { name: "Delete icon 16" }).click();
+  await expect(screen1.getByRole("group")).toHaveCount(15);
+  await screen1.getByRole("button", { name: "Delete icon 15" }).click();
+  await screen1.getByRole("button", { name: "Delete icon 14" }).click();
   await screen1.getByRole("button", { name: "Add icon" }).click();
   await screen1.getByRole("button", { name: "Add icon" }).click();
-  await expect(screen1.getByRole("group")).toHaveCount(17);
+  await expect(screen1.getByRole("group")).toHaveCount(15);
   await screen1.getByRole("checkbox", { name: "Use icon 2" }).uncheck();
   await expect(screen1.getByRole("textbox", { name: "Label of icon 1", exact: true })).toHaveAttribute("maxlength", "100");
   await screen1.getByRole("textbox", { name: "Label of icon 1", exact: true }).fill("Catch per year");
@@ -781,10 +885,62 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   await expect(page.getByRole("row", { name: /Fish stock/ })).toHaveCount(0);
 });
 
-test("a bar chart with an invalid increment is refused", async ({ page }) => {
+test("several icons of a Mapping screen are deleted at once", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
-  await page.getByLabel("Name").fill("Bars");
+  await page.getByLabel("Name").fill("Few icons");
+  await page.getByLabel("Welcome message").fill("Hi");
+  await page.getByLabel("End of study message").fill("Bye");
+  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+
+  const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
+  const screen2 = page.getByRole("article", { name: "Mapping Screen 2" });
+  const images = async () => (await screen1.getByRole("button", { name: /^Image of icon \d+$/ }).allTextContents()).map((t) => t.trim());
+  const before = await images();
+  expect(before).toHaveLength(15);
+  const deleteSelected = screen1.getByRole("button", { name: /^Delete selected/ });
+  await expect(deleteSelected).toBeDisabled();
+  await expect(deleteSelected).toHaveText("Delete selected (0)");
+
+  await screen1.getByRole("checkbox", { name: "Select icon 2", exact: true }).check();
+  await screen1.getByRole("checkbox", { name: "Select icon 3", exact: true }).check();
+  await screen1.getByRole("checkbox", { name: "Select icon 5", exact: true }).check();
+  await expect(screen1.getByRole("checkbox", { name: "Use icon 2", exact: true })).toBeChecked();
+  await expect(deleteSelected).toHaveText("Delete selected (3)");
+  await expect(screen2.getByRole("button", { name: /^Delete selected/ })).toHaveText("Delete selected (0)");
+
+  await deleteSelected.click();
+  const dialog = page.getByRole("dialog", { name: "Icon deletion" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(screen1.getByRole("group")).toHaveCount(15);
+  await deleteSelected.click();
+  await dialog.getByRole("button", { name: "Delete icons" }).click();
+  await expect(screen1.getByRole("group")).toHaveCount(12);
+  await expect(deleteSelected).toBeDisabled();
+  const after = before.filter((_, i) => ![1, 2, 4].includes(i));
+  expect(await images()).toEqual(after);
+
+  await screen2.getByRole("checkbox", { name: "Select all icons of Mapping Screen 2" }).check();
+  await expect(screen2.getByRole("button", { name: /^Delete selected/ })).toHaveText("Delete selected (15)");
+  await screen2.getByRole("checkbox", { name: "Select icon 1", exact: true }).uncheck();
+  await screen2.getByRole("button", { name: /^Delete selected/ }).click();
+  await dialog.getByRole("button", { name: "Delete icons" }).click();
+  await expect(screen2.getByRole("group")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+  await page.getByRole("row", { name: /Few icons/ }).getByRole("link", { name: "Edit study" }).click();
+  await expect(page.getByRole("heading", { name: "Few icons" })).toBeVisible();
+  await expect(screen1.getByRole("group")).toHaveCount(12);
+  expect(await images()).toEqual(after);
+  await expect(screen2.getByRole("group")).toHaveCount(1);
+  await expect(screen2.getByRole("button", { name: "Image of icon 1" })).toHaveText(before[0]!);
+});
+
+test("a bar chart with an increment that does not divide the range is refused, with the message next to the field", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  // Name stays empty at first: its warning must not take the scroll away from the bar chart.
   await page.getByLabel("Welcome message").fill("Hi");
   await page.getByLabel("End of study message").fill("Bye");
   const bar = page.getByRole("article", { name: "Bar Chart" });
@@ -802,8 +958,31 @@ test("a bar chart with an invalid increment is refused", async ({ page }) => {
     await bar.getByLabel(label!, { exact: true }).fill(value!);
   }
   await page.getByRole("button", { name: "Create study" }).click();
-  await expect(page.getByText("Bar chart X-axis increment has to be a dividend of the interval length X-axis start and X-axis end.")).toBeVisible();
+  const message = "The X-axis increment must divide the range from X-axis start to X-axis end (2020 to 2030) evenly.";
+  await expect(page.getByRole("region", { name: /Notifications/ }).getByText(message)).toBeVisible();
+  // Next to the increment field too, not only in the notification (#187).
+  await expect(bar.getByText(message)).toBeVisible();
+  await expect(bar.getByLabel("X-Axis Increment")).toHaveAttribute("aria-invalid", "true");
+  await expect(bar.getByLabel("X-Axis Increment")).toBeInViewport();
+  await expect(page.getByLabel("Name")).not.toBeInViewport();
+  // A zero increment and a start after the end mark the fields they are about.
+  await bar.getByLabel("X-Axis Increment").fill("0");
+  await page.getByRole("button", { name: "Create study" }).click();
+  const zero = "Bar chart X-axis increment has to be larger than zero.";
+  await expect(page.getByRole("region", { name: /Notifications/ }).getByText(zero)).toBeVisible();
+  await expect(bar.getByText(zero)).toBeVisible();
+  await expect(bar.getByLabel("X-Axis Increment")).toHaveAttribute("aria-invalid", "true");
+  await expect(bar.getByLabel("X-Axis Increment")).toBeInViewport();
   await bar.getByLabel("X-Axis Increment").fill("5");
+  await bar.getByLabel("X-Axis End", { exact: true }).fill("2010");
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByRole("region", { name: /Notifications/ }).getByText("Bar chart X-axis start has to be smaller than X-axis end.")).toBeVisible();
+  await expect(bar.getByLabel("X-Axis Start", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(bar.getByLabel("X-Axis End", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(bar.getByLabel("X-Axis Increment")).not.toHaveAttribute("aria-invalid");
+  await bar.getByLabel("X-Axis End", { exact: true }).fill("2030");
+  await expect(bar.getByText(message)).toHaveCount(0);
+  await page.getByLabel("Name").fill("Bars");
   await page.getByRole("button", { name: "Create study" }).click();
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 });
@@ -833,7 +1012,7 @@ test("the consent text is formatted in the editor and shown so to participants",
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
   await page.getByLabel("Name").fill("Formatted");
-  const toolbar = page.getByRole("toolbar").first();
+  const toolbar = page.locator("div").filter({ has: page.getByRole("textbox", { name: "Consent Text" }) }).filter({ has: page.getByRole("toolbar") }).last().getByRole("toolbar");
   await page.getByRole("textbox", { name: "Consent Text" }).click();
   await toolbar.getByRole("button", { name: "Heading 1" }).click();
   await page.keyboard.type("Consent");
@@ -1008,6 +1187,74 @@ test("a video and audio chosen for Mapping screen 2 stay selected after saving a
   await expectPlayed(page, ownAudio.link);
 });
 
+test("Study creation has a box per section in the order the participant meets them, each step's media in its own box, and an existing study keeps its values (#274)", async ({ page }) => {
+  await apiAccount(page.request);
+  const ownAudio = await uploadMedia(page.request, "sections audio", "audio", audio);
+  const base = studySettings({ topic: "Sections study", customIcons: true, practice: { ...studySettings().practice, failFeedback: "audio" } });
+  const barChart = { ...newBarChart(), title: "Fish", xTitle: "Year", xStart: 0, xEnd: 10, xStepSize: 1, yTitle: "Stock", yStart: 0, yEnd: 10, yStepSize: 1 };
+  const id = await createStudy(page.request, { ...base, mapping1: { ...base.mapping1!, audio: { link: ownAudio.link } }, mapping2: { ...base.mapping1! }, barChart });
+  const saved = async () => ((await (await page.request.get(`${API}/api/studies/${id}`)).json()) as { settings: StudySettings }).settings;
+  const before = await saved();
+
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  const sections = ["Study details", "Start of the study", "Map settings", "Practice task", "Mapping Screen 1", "Mapping Screen 2", "Bar Chart", "End of the study"];
+  await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Sections study", ...sections]);
+  await expect(page.getByRole("article")).toHaveCount(sections.length);
+  for (const [i, name] of sections.entries()) await expect(page.getByRole("article").nth(i)).toHaveAccessibleName(name);
+  await expect(page.getByText("Videos And Audio")).toHaveCount(0);
+
+  const section = (name: string) => page.getByRole("article", { name, exact: true });
+  await expect(section("Map settings").getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
+  await expect(section("Start of the study").getByRole("button", { name: "Welcome audio", exact: true })).toBeVisible();
+  for (const slot of ["Instruction before the practice task", "Introduction video mental model practice task", "Practice audio", "Practice fail audio"]) {
+    await expect(section("Practice task").getByRole("button", { name: slot, exact: true })).toBeVisible();
+  }
+  await expect(section("Mapping Screen 1").getByRole("button", { name: "Instruction before Mapping screen 1", exact: true })).toBeVisible();
+  await expect(section("Mapping Screen 1").getByRole("button", { name: "Icon explanation video", exact: true })).toBeVisible();
+  await expect(section("Mapping Screen 1").getByRole("button", { name: "Mapping screen 1 audio", exact: true })).toHaveText(ownAudio.name);
+  await expect(section("Mapping Screen 2").getByRole("button", { name: "Second icon explanation video", exact: true })).toBeVisible();
+  await expect(section("Mapping Screen 2").getByRole("button", { name: "Mapping screen 2 audio", exact: true })).toHaveText("Default");
+  await expect(section("Bar Chart").getByRole("button", { name: "Bar chart tutorial video", exact: true })).toBeVisible();
+  await expect(section("Bar Chart").getByRole("button", { name: "Bar chart screen audio", exact: true })).toBeVisible();
+  await expect(section("End of the study").getByRole("button", { name: "Thank you audio", exact: true })).toBeVisible();
+  await expect(section("End of the study").getByLabel("Survey")).toBeVisible();
+
+  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  expect(await saved()).toEqual(before);
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  await expect(section("Map settings").getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
+  await expect(section("Mapping Screen 1").getByRole("button", { name: "Mapping screen 1 audio", exact: true })).toHaveText(ownAudio.name);
+});
+
+test("skipping the practice task hides all of its settings and keeps their values for when it is turned on again", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByRole("button", { name: "Instruction before the practice task" }).click();
+  await page.getByRole("menu", { name: "Instruction before the practice task" }).getByRole("menuitem", { name: "Text" }).click();
+  await page.getByRole("textbox", { name: "Instruction before the practice task text" }).click();
+  await page.keyboard.type("Try it out");
+  await page.getByLabel("Practice help text").fill("Ask for help");
+  const settings = [
+    page.getByRole("button", { name: "Practice wrong answer" }),
+    page.getByLabel("Practice help text"),
+    page.getByRole("button", { name: "Practice task", exact: true }),
+    page.getByRole("button", { name: "Instruction before the practice task" }),
+    page.getByRole("textbox", { name: "Instruction before the practice task text" }),
+    page.getByRole("button", { name: "Practice audio" }),
+    page.getByRole("button", { name: "Practice fail audio" }),
+  ];
+  for (const setting of settings) await expect(setting).toBeVisible();
+
+  await page.getByRole("checkbox", { name: "Skip it" }).check();
+  for (const setting of settings) await expect(setting).toHaveCount(0);
+
+  await page.getByRole("checkbox", { name: "Skip it" }).uncheck();
+  for (const setting of settings) await expect(setting).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Instruction before the practice task text" })).toHaveText("Try it out");
+  await expect(page.getByLabel("Practice help text")).toHaveValue("Ask for help");
+});
+
 test("a FAQ on a Mapping screen opens collapsed and shows an answer per question", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
@@ -1090,6 +1337,7 @@ test("the researcher sets a start icon, the direction check and its messages", a
   await page.getByLabel("End of study message").fill("Bye");
   await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
   await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
+  await expect(page.getByText(/^Optional\. Only used on Mapping screens with "Arrow direction\?" on\./)).toHaveCount(2);
   await expect(page.getByLabel("Wrong direction message")).toHaveValue(DEFAULT_DIRECTION_ERROR_MESSAGE);
   await page.getByLabel("Wrong direction message").fill("Follow the arrows to the outcome.");
   await page.getByLabel("Missing path message").fill("");
@@ -1127,6 +1375,166 @@ test("the researcher sets a start icon, the direction check and its messages", a
   await expect(page.getByLabel("Missing path message")).toHaveAttribute("placeholder", DEFAULT_PATH_ERROR_MESSAGE);
 });
 
+test("the researcher sets the hover labels of the right panel, and an empty field shows its default text (#300)", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByLabel("Name").fill("Hover labels");
+  await page.getByLabel("Welcome message").fill("Welcome");
+  await page.getByLabel("End of study message").fill("Bye");
+  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  for (const [name, text] of [
+    ["Replay icon", "Replay"],
+    ["Task reminder icon", "Task reminder"],
+    ["Question icon", "Question"],
+    ["Sound icon", "Sound on/off"],
+    ["Bin icon", "Delete"],
+    ["Neutral arrow", "Arrow"],
+    ["Neutral arrow, strength 3", "Strong influence"],
+    ["Neutral arrow, strength 2", "Medium influence"],
+    ["Neutral arrow, strength 1", "Weak influence"],
+    ["Positive arrow", "Positive arrow"],
+    ["Positive arrow, strength 3", "Positive arrow, strength 3"],
+    ["Positive arrow, strength 2", "Positive arrow, strength 2"],
+    ["Positive arrow, strength 1", "Positive arrow, strength 1"],
+    ["Negative arrow", "Negative arrow"],
+    ["Negative arrow, strength 3", "Negative arrow, strength 3"],
+    ["Negative arrow, strength 2", "Negative arrow, strength 2"],
+    ["Negative arrow, strength 1", "Negative arrow, strength 1"],
+    ["Double-headed arrow", "Double-headed arrow"],
+  ]) {
+    await expect(field(name!)).toHaveValue("");
+    await expect(field(name!)).toHaveAttribute("placeholder", text!);
+  }
+  await field("Replay icon").fill("Wiederholen");
+  await field("Neutral arrow, strength 3").fill("Starker Einfluss");
+  await field("Negative arrow, strength 2").fill("Negativer Pfeil, Stärke 2");
+  await field("Bin icon").fill("Weg");
+  await field("Bin icon").fill("");
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+
+  type Settings = { id: string; settings: { buttonLabels?: Record<string, string> } };
+  const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
+  expect(study!.settings.buttonLabels).toEqual({ replay: "Wiederholen", strongInfluence: "Starker Einfluss", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "" });
+
+  await page.goto(`${ADMIN}/study/edit/${study!.id}`);
+  await expect(field("Replay icon")).toHaveValue("Wiederholen");
+  await expect(field("Negative arrow, strength 2")).toHaveValue("Negativer Pfeil, Stärke 2");
+  await expect(field("Bin icon")).toHaveValue("");
+  await expect(field("Bin icon")).toHaveAttribute("placeholder", "Delete");
+});
+
+test("the researcher can't use the fixed icon's image as an icon of the same Mapping screen (#272)", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByLabel("Name").fill("Twice");
+  await page.getByLabel("Welcome message").fill("Welcome");
+  await page.getByLabel("End of study message").fill("Bye");
+  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
+  const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
+  const message = 'Mapping Screen 1 has more than one icon named "Y". Please choose a different image for each icon.';
+  await expect(screen1.getByRole("button", { name: "Fixed icon of Mapping Screen 1" })).toHaveText("Y");
+  await expect(screen1.getByRole("group", { name: /^Icon \d+ of Mapping Screen 1$/ })).toHaveCount(15);
+
+  await screen1.getByRole("button", { name: "Image of icon 1", exact: true }).click();
+  await page.getByRole("menu", { name: "Image of icon 1" }).getByRole("menuitem", { name: "Default" }).click();
+  await page.getByRole("menuitem", { name: "Y", exact: true }).click();
+  await expect(screen1.getByRole("button", { name: "Image of icon 1", exact: true })).toHaveText(/^Y$/);
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByText(message)).toHaveCount(2);
+  await expect(page).toHaveURL(`${ADMIN}/study/creation`);
+
+  // Left unticked, the icon isn't shown to participants, so it may keep the image.
+  await screen1.getByRole("checkbox", { name: "Use icon 1", exact: true }).uncheck();
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+
+  // A study saved before with the image twice still opens; saving it is refused until one of them changes.
+  type Settings = { id: string; settings: { mapping1: { icons: { use: boolean }[] } } };
+  const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
+  study!.settings.mapping1.icons[0]!.use = true;
+  await page.route(`**/api/studies/${study!.id}`, (route) => (route.request().method() === "GET" ? route.fulfill({ json: study }) : route.fallback()));
+  await page.goto(`${ADMIN}/study/edit/${study!.id}`);
+  await expect(screen1.getByRole("checkbox", { name: "Use icon 1", exact: true })).toBeChecked();
+  await expect(screen1.getByText(message)).toBeVisible();
+  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(page.getByText(message)).toHaveCount(2);
+  await screen1.getByRole("button", { name: "Fixed icon of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon of Mapping Screen 1" }).getByRole("menuitem", { name: "None" }).click();
+  await expect(screen1.getByText(message)).toHaveCount(0);
+  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+});
+
+test("Add icon adds an icon with a name not yet on the Mapping screen, and a study with a name twice can't be saved (#111)", async ({ page }) => {
+  await uiLogin(page);
+  await uploadMedia(page.request, "C", "image", publicFile("/participant/images/money.png"));
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByLabel("Name").fill("Unique icons");
+  await page.getByLabel("Welcome message").fill("Welcome");
+  await page.getByLabel("End of study message").fill("Bye");
+  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
+  const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
+  const image = (i: number) => screen1.getByRole("button", { name: `Image of icon ${i}`, exact: true });
+  await expect(screen1.getByRole("group", { name: /^Icon \d+ of Mapping Screen 1$/ })).toHaveCount(15);
+  await expect(image(3)).toHaveText(/^C$/);
+
+  await screen1.getByRole("button", { name: "Delete icon 3", exact: true }).click();
+  await screen1.getByRole("button", { name: "Add icon" }).click();
+  await expect(image(15)).toHaveText(/^C$/);
+  // A to O are on the screen and Y is the fixed icon, so the next one has no image until the researcher picks one.
+  await screen1.getByRole("button", { name: "Add icon" }).click();
+  await expect(image(16)).toHaveText(/^None$/);
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByText("Icon 16 of Mapping Screen 1 has no image. Please choose an image or delete the icon.")).toBeVisible();
+
+  // An uploaded fixed icon named "C" clashes with icon C by name, and its name can't be picked for another icon.
+  await screen1.getByRole("button", { name: "Fixed icon of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon of Mapping Screen 1" }).getByRole("menuitem", { name: "C", exact: true }).click();
+  const clash = 'Mapping Screen 1 has more than one icon named "C". Please choose a different image for each icon.';
+  await expect(screen1.getByText(clash)).toBeVisible();
+  await screen1.getByRole("button", { name: "Delete icon 15", exact: true }).click();
+  await expect(screen1.getByText(clash)).toHaveCount(0);
+  const pick = async (name: string) => {
+    await image(15).click();
+    await page.getByRole("menu", { name: "Image of icon 15" }).getByRole("menuitem", { name: "Default" }).click();
+    await page.getByRole("menu", { name: "Default" }).getByRole("menuitem", { name, exact: true }).click();
+  };
+  await pick("C");
+  await expect(page.getByText('Mapping Screen 1 already has an icon named "C". Please choose a different image.')).toBeVisible();
+  await expect(image(15)).toHaveText(/^None$/);
+  // Y is free now that the fixed icon is another one.
+  await pick("Y");
+  await expect(image(15)).toHaveText(/^Y$/);
+  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+
+  type Settings = { id: string; settings: { mapping1: { icons: { name: string }[] } } };
+  const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
+  const names = study!.settings.mapping1.icons.map((i) => i.name);
+  expect(names.slice(-1)).toEqual(["Y"]);
+  expect(new Set(names).size).toBe(15);
+
+  // A study saved before with a name twice still opens; saving it is refused until one of them gets another image.
+  study!.settings.mapping1.icons.push({ ...study!.settings.mapping1.icons[0]! });
+  await page.route(`**/api/studies/${study!.id}`, (route) => (route.request().method() === "GET" ? route.fulfill({ json: study }) : route.fallback()));
+  await page.goto(`${ADMIN}/study/edit/${study!.id}`);
+  await expect(image(16)).toHaveText(/^A$/);
+  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(page.getByText('Mapping Screen 1 has more than one icon named "A". Please choose a different image for each icon.')).toBeVisible();
+  await screen1.getByRole("button", { name: "Delete icon 2", exact: true }).click();
+  await image(15).click();
+  await page.getByRole("menu", { name: "Image of icon 15" }).getByRole("menuitem", { name: "Default" }).click();
+  await page.getByRole("menuitem", { name: "B", exact: true }).click();
+  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  const [updated] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
+  expect(updated!.settings.mapping1.icons.map((i) => i.name).slice(-2)).toEqual(["Y", "B"]);
+});
+
 test("the researcher sets randomized icons per Mapping screen", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
@@ -1147,6 +1555,15 @@ test("the researcher sets randomized icons per Mapping screen", async ({ page })
   await page.goto(`${ADMIN}/study/edit/${study!.id}`);
   await expect(page.getByRole("checkbox", { name: "Randomize icons of Mapping Screen 1" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Randomize icons of Mapping Screen 2" })).not.toBeChecked();
+});
+
+test("the fixed icon setting of each Mapping screen has an explanation text (#273)", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  for (const n of [1, 2]) {
+    const field = page.getByRole("button", { name: `Fixed icon of Mapping Screen ${n}`, exact: true }).locator("..");
+    await expect(field.getByText("Optional. An icon that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. With a start icon, it is the end point of the model.", { exact: true })).toBeVisible();
+  }
 });
 
 test("the researcher turns zooming with the mouse wheel off and on again, and the choice is saved (#242)", async ({ page }) => {

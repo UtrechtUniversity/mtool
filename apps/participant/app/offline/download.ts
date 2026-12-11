@@ -96,6 +96,15 @@ export async function downloadStudy(
   return failed;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** As "4 Dec 2026, 14:52", in the device's time zone; by hand, since en-GB writes September as "Sept". */
+export function formatDownloadedAt(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
 /** The downloaded studies that changed on the server since their download, with their new version. */
 export async function findUpdates(stored: StoredStudy[]): Promise<{ stored: StoredStudy; study: ParticipantStudy }[]> {
   const found = await Promise.all(

@@ -18,12 +18,16 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 export default function MediaUpload({ loaderData }: Route.ComponentProps) {
   const navigate = useNavigate();
   const { fields, upload, canUpload } = useMediaUpload(loaderData);
+  const overviewOf = (folderId: string | null) => (folderId ? `/media/overview?folder=${folderId}` : "/media/overview");
 
   async function submit() {
     const result = await upload();
     if (!result) return;
     if ("error" in result) setError(result.error);
-    else setMessage("File successfully uploaded!");
+    else {
+      setMessage("File successfully uploaded!");
+      navigate(overviewOf(result.entry.folderId));
+    }
   }
 
   return (
@@ -32,7 +36,7 @@ export default function MediaUpload({ loaderData }: Route.ComponentProps) {
         <Title>New Media</Title>
         {fields}
         <div className="flex justify-end gap-3">
-          <Button type="button" variant="destructive" onClick={() => navigate(loaderData.folderId ? `/media/overview?folder=${loaderData.folderId}` : "/media/overview")}>
+          <Button type="button" variant="destructive" onClick={() => navigate(overviewOf(loaderData.folderId))}>
             Cancel
           </Button>
           <Button type="button" disabled={!canUpload} onClick={() => void submit()}>

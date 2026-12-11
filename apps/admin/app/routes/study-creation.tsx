@@ -1,17 +1,26 @@
 import {
   barChartError,
+  barChartIncrementError,
+  barChartRangeError,
+  barChartZeroIncrementError,
+  BUTTON_LABELS,
   DEFAULT_DIRECTION_ERROR_MESSAGE,
   DEFAULT_MEDIA,
   DEFAULT_PATH_ERROR_MESSAGE,
   defaultMappingIcons,
+  endIconName,
   fixedIconPosition,
+  iconWithImage,
+  mappingIconError,
   newBarChart,
   newIcon,
   newMapping,
   newStudy,
   practiceTaskError,
+  sameIconMessage,
   studySettings,
   type BarChartDraft,
+  type ButtonLabelKey,
   type InstructionKind,
   type Mapping,
   type MediaEntry,
@@ -26,7 +35,7 @@ import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
 import { Input } from "@mtool/ui/components/input";
 import { Label } from "@mtool/ui/components/label";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Dropdown } from "../components/dropdown";
 import { FaqField, type FaqUpdate } from "../components/faq-field";
@@ -140,6 +149,7 @@ function MappingSection({
   onChange,
   onReminder,
   onFaq,
+  children,
 }: {
   n: 1 | 2;
   mapping: Mapping;
@@ -149,6 +159,8 @@ function MappingSection({
   // The editor keeps its first onChange, so the reminder needs an update that does not close over `mapping`.
   onReminder: (reminder: string) => void;
   onFaq: FaqUpdate;
+  // The screen's instruction, video and audio, which come before it in the participant's route.
+  children: React.ReactNode;
 }) {
   const folders = useContext(Folders);
   const images = media.filter((m) => m.type === "image");
@@ -162,16 +174,40 @@ function MappingSection({
   const setStart = (patch: Partial<Mapping["fixedIcon"]>) => onChange({ ...mapping, startIcon: { ...start, ...patch } });
   const samePosition = startLink !== "" && fixedLink !== "" && start.position === mapping.fixedIcon.position;
   const sameImage = startLink !== "" && startLink === fixedLink;
+  const fixedInIcons = iconWithImage(mapping, mapping.fixedIcon);
+  const startInIcons = iconWithImage(mapping, mapping.startIcon);
   const setIcon = (i: number, icon: Mapping["icons"][number]) => onChange({ ...mapping, icons: mapping.icons.map((x, j) => (j === i ? icon : x)) });
   // Participants get one icon per name, so a second icon with the same name would hide the first.
   const setImage = (i: number, link: string, name: string) => {
-    if (mapping.icons.some((x, j) => j !== i && x.name === name)) return setError(`Mapping Screen ${n} already has an icon named "${name}". Please choose a different image.`);
+    // The fixed or start icon's own image is left to the warning of #272.
+    const endNamed = [mapping.fixedIcon, mapping.startIcon].some((e) => e?.image.link !== link && endIconName(e) === name);
+    if (endNamed || mapping.icons.some((x, j) => j !== i && x.name === name)) return setError(`Mapping Screen ${n} already has an icon named "${name}". Please choose a different image.`);
     setIcon(i, { ...mapping.icons[i]!, image: { link }, name });
+  };
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const select = (i: number, on: boolean) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (on) next.add(i);
+      else next.delete(i);
+      return next;
+    });
+  // Selection is kept by position, so deleting one icon shifts the selection of the icons after it.
+  const deleteIcon = (i: number) => {
+    onChange({ ...mapping, icons: mapping.icons.filter((_, j) => j !== i) });
+    setSelected((s) => new Set([...s].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))));
+  };
+  const deleteSelected = () => {
+    onChange({ ...mapping, icons: mapping.icons.filter((_, j) => !selected.has(j)) });
+    setSelected(new Set());
+    setConfirmDelete(false);
   };
 
   return (
     <article className={panel} aria-label={`Mapping Screen ${n}`}>
       <Title className="text-xl">Mapping Screen {n}</Title>
+      {children}
       <RichTextField
         label="Task reminder"
         help="Optional. Opens as a pop-up when the screen opens; participants can reopen it with a button."
@@ -179,7 +215,11 @@ function MappingSection({
         onChange={onReminder}
       />
       <FaqField screen={n} faq={mapping.faq ?? []} showWarning={showWarning} onChange={onFaq} />
-      <Field label="Fixed icon?">
+      <Field
+        label="Fixed icon?"
+        help={fixedInIcons ? sameIconMessage(n, fixedInIcons.name) : "Optional. An icon that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. With a start icon, it is the end point of the model."}
+        warning={!!fixedInIcons && showWarning}
+      >
         <Dropdown
           ariaLabel={`Fixed icon of Mapping Screen ${n}`}
           label={fixedLabel}
@@ -210,9 +250,11 @@ function MappingSection({
         help={
           sameImage
             ? "The start icon and the fixed icon can't have the same image."
-            : "Optional. The start point of the model; the fixed icon is then the end point. Participants see both marked as Start and End."
+            : startInIcons
+              ? sameIconMessage(n, startInIcons.name)
+              : "Optional. The start point of the model; the fixed icon is then the end point. Participants see both marked as Start and End."
         }
-        warning={sameImage && showWarning}
+        warning={(sameImage || !!startInIcons) && showWarning}
       >
         <Dropdown
           ariaLabel={`Start icon of Mapping Screen ${n}`}
@@ -240,7 +282,7 @@ function MappingSection({
       )}
       <Field
         label="Arrow direction?"
-        help="Select to refuse arrows that point to the start icon or away from the fixed icon, with the message set for the study. With both icons, participants can only continue once arrows lead from the start icon to the fixed icon."
+        help="Select to refuse arrows that point to the start icon or away from the fixed icon, with the message set for the study. With both icons, participants can only continue once arrows lead from the start icon to the fixed icon. When not selected, arrows can point to and from the start and fixed icons in both directions, so feedback loops are possible."
       >
         <Checkbox
           label="Check the direction of arrows"
@@ -258,13 +300,23 @@ function MappingSection({
         />
       </Field>
       <div className={iconRow}>
+        <div className="col-span-1">
+          <Checkbox
+            ariaLabel={`Select all icons of Mapping Screen ${n}`}
+            checked={mapping.icons.length > 0 && selected.size === mapping.icons.length}
+            onChange={(on) => setSelected(on ? new Set(mapping.icons.keys()) : new Set())}
+          />
+        </div>
         <Label className="col-span-1 font-bold text-heading">Use?</Label>
         <Label className="col-span-3 font-bold text-heading">Image file</Label>
         <Label className="col-span-3 font-bold text-heading">Audio explanation (optional)</Label>
-        <Label className="col-span-4 font-bold text-heading">Label on hover (optional)</Label>
+        <Label className="col-span-3 font-bold text-heading">Label on hover (optional)</Label>
       </div>
       {mapping.icons.map((icon, i) => (
         <div className={iconRow} key={i} aria-label={`Icon ${i + 1} of Mapping Screen ${n}`} role="group">
+          <div className="col-span-1">
+            <Checkbox ariaLabel={`Select icon ${i + 1}`} checked={selected.has(i)} onChange={(on) => select(i, on)} />
+          </div>
           <div className="col-span-1">
             <Checkbox ariaLabel={`Use icon ${i + 1}`} checked={icon.use} onChange={(use) => setIcon(i, { ...icon, use })} />
           </div>
@@ -301,26 +353,128 @@ function MappingSection({
               ]}
             />
           </div>
-          <div className="col-span-4">
+          <div className="col-span-3">
             <Input type="text" aria-label={`Label of icon ${i + 1}`} maxLength={100} value={icon.label ?? ""} onChange={(e) => setIcon(i, { ...icon, label: e.target.value })} />
           </div>
           <div className="col-span-1">
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Delete icon ${i + 1}`} onClick={() => onChange({ ...mapping, icons: mapping.icons.filter((_, j) => j !== i) })}>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Delete icon ${i + 1}`} onClick={() => deleteIcon(i)}>
               <Icon icon={cancelIcon} className="size-6" />
             </Button>
           </div>
         </div>
       ))}
-      <Section className="flex justify-center">
-        <Button type="button" size="sm" onClick={() => onChange({ ...mapping, icons: [...mapping.icons, newIcon()] })}>
+      <Section className="flex justify-center gap-3">
+        <Button type="button" size="sm" onClick={() => onChange({ ...mapping, icons: [...mapping.icons, newIcon(mapping)] })}>
           Add icon
         </Button>
+        <Button type="button" size="sm" variant="destructive" disabled={selected.size === 0} onClick={() => setConfirmDelete(true)}>
+          Delete selected ({selected.size})
+        </Button>
       </Section>
+      {confirmDelete && (
+        <Modal
+          title="Icon deletion"
+          danger
+          onClose={() => setConfirmDelete(false)}
+          footer={
+            <>
+              <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Button>
+              <Button type="button" variant="destructive" onClick={deleteSelected}>
+                Delete icons
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {selected.size === 1 ? "1 icon" : `${selected.size} icons`} will be removed from Mapping Screen {n}. The study keeps them until you click Create study or Update study.
+          </p>
+          <p>
+            <strong className="text-destructive">Do you really want to proceed?</strong>
+          </p>
+        </Modal>
+      )}
     </article>
   );
 }
 
-function BarChartSection({ barChart, media, showWarning, onChange }: { barChart: BarChartDraft; media: MediaEntry[]; showWarning: boolean; onChange: (b: BarChartDraft) => void }) {
+// The hover labels the researcher can set (#300), by group, named after the button they belong to.
+const BUTTON_LABEL_GROUPS: { title: string; fields: [ButtonLabelKey, string][] }[] = [
+  {
+    title: "Icons at the top of the right panel",
+    fields: [
+      ["replay", "Replay icon"],
+      ["reminder", "Task reminder icon"],
+      ["question", "Question icon"],
+      ["sound", "Sound icon"],
+      ["bin", "Bin icon"],
+    ],
+  },
+  {
+    title: "Neutral arrows",
+    fields: [
+      ["arrow", "Neutral arrow"],
+      ["strongInfluence", "Neutral arrow, strength 3"],
+      ["mediumInfluence", "Neutral arrow, strength 2"],
+      ["weakInfluence", "Neutral arrow, strength 1"],
+    ],
+  },
+  {
+    title: "Positive and negative arrows",
+    fields: [
+      ["positiveArrow", "Positive arrow"],
+      ["positiveArrow3", "Positive arrow, strength 3"],
+      ["positiveArrow2", "Positive arrow, strength 2"],
+      ["positiveArrow1", "Positive arrow, strength 1"],
+      ["negativeArrow", "Negative arrow"],
+      ["negativeArrow3", "Negative arrow, strength 3"],
+      ["negativeArrow2", "Negative arrow, strength 2"],
+      ["negativeArrow1", "Negative arrow, strength 1"],
+    ],
+  },
+  { title: "Double-headed arrow", fields: [["doubleHeadedArrow", "Double-headed arrow"]] },
+];
+
+function ButtonLabelsField({ labels, onChange }: { labels: Partial<Record<ButtonLabelKey, string>>; onChange: (key: ButtonLabelKey, text: string) => void }) {
+  const id = useId();
+  return (
+    <Field
+      label="Hover labels"
+      help="The labels participants see when they hover over the icons at the top of the right panel and over the arrow buttons, on the Practice task and the Mapping screens. An arrow without a strength is used when weighted arrows are off; the default Practice task uses the neutral arrows with a strength. Leave a field empty for the default text, shown in grey."
+    >
+      {BUTTON_LABEL_GROUPS.map((g) => (
+        <div key={g.title} className="mb-3">
+          <p className="mb-1 text-sm font-bold">{g.title}</p>
+          <div className="grid gap-x-4 gap-y-2 md:grid-cols-2">
+            {g.fields.map(([key, label]) => (
+              <div key={key}>
+                <Label htmlFor={`${id}-${key}`} className="mb-1 block text-sm font-normal">
+                  {label}
+                </Label>
+                <Input id={`${id}-${key}`} type="text" placeholder={BUTTON_LABELS[key]} maxLength={100} value={labels[key] ?? ""} onChange={(e) => onChange(key, e.target.value)} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </Field>
+  );
+}
+
+function BarChartSection({
+  barChart,
+  media,
+  showWarning,
+  onChange,
+  children,
+}: {
+  barChart: BarChartDraft;
+  media: MediaEntry[];
+  showWarning: boolean;
+  onChange: (b: BarChartDraft) => void;
+  children: React.ReactNode;
+}) {
   const folders = useContext(Folders);
   const images = media.filter((m) => m.type === "image");
   const iconLabel = barChart.image.link === DEFAULT_MEDIA.barChartImage ? "Default" : (linkToName(barChart.image.link, media) ?? "Default");
@@ -332,11 +486,21 @@ function BarChartSection({ barChart, media, showWarning, onChange }: { barChart:
       </Field>
     );
   };
+  // The message of the bar chart check for this field, so a refused save marks the field it is about.
+  const axisError = (axis: "X" | "Y", field: "Start" | "End" | "StepSize") => {
+    const [start, end, stepSize] = axis === "X" ? [barChart.xStart, barChart.xEnd, barChart.xStepSize] : [barChart.yStart, barChart.yEnd, barChart.yStepSize];
+    if (field === "StepSize") {
+      if (stepSize === null) return null;
+      return barChartZeroIncrementError(axis, stepSize) ?? (start !== null && end !== null ? barChartIncrementError(axis, start, end, stepSize) : null);
+    }
+    return start !== null && end !== null ? barChartRangeError(axis, start, end) : null;
+  };
   const number = (key: "xStart" | "xEnd" | "xStepSize" | "yStart" | "yEnd" | "yStepSize", label: string, min?: number) => {
     const value = barChart[key];
-    const warn = showWarning && value === null;
+    const fieldError = axisError(key[0] === "x" ? "X" : "Y", key.endsWith("Start") ? "Start" : key.endsWith("End") ? "End" : "StepSize");
+    const warn = showWarning && (value === null || !!fieldError);
     return (
-      <Field label={label} help="Required." warning={warn}>
+      <Field label={label} help={fieldError ?? "Required."} warning={warn}>
         <Input
           type="number"
           aria-invalid={warn || undefined}
@@ -355,6 +519,7 @@ function BarChartSection({ barChart, media, showWarning, onChange }: { barChart:
   return (
     <article className={panel} aria-label="Bar Chart">
       <Title className="text-xl">Bar Chart</Title>
+      {children}
       <InfoBox>Please be aware that the size of the icon adapts to the number of increments. That is, many increments will result in very small icons in the bar chart.</InfoBox>
       <Field label="Icon">
         <Dropdown
@@ -427,9 +592,10 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
   const [draft, setDraft] = useState<StudyDraft>(loaderData.draft);
   const [showWarning, setShowWarning] = useState(false);
   // After a refused save the page scrolls to the first marked field, instead of leaving the researcher to look for it.
-  const [scrollToWarning, setScrollToWarning] = useState(0);
+  // `within` limits it to a section, as a refusal about the bar chart also marks the empty required fields above it.
+  const [scrollToWarning, setScrollToWarning] = useState<{ n: number; within?: string }>({ n: 0 });
   useEffect(() => {
-    if (scrollToWarning) document.querySelector("[data-warning]")?.scrollIntoView({ block: "center" });
+    if (scrollToWarning.n) document.querySelector(`${scrollToWarning.within ?? ""} [data-warning]`)?.scrollIntoView({ block: "center" });
   }, [scrollToWarning]);
   const update: Update = (f) => setDraft((d) => f(d));
   const set = (patch: Partial<StudyDraft>) => update((d) => ({ ...d, ...patch }));
@@ -440,15 +606,25 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
     const b = draft.barChart;
     if (b && b.xStart !== null && b.xEnd !== null && b.xStepSize !== null && b.yStart !== null && b.yEnd !== null && b.yStepSize !== null) {
       const error = barChartError({ xStart: b.xStart, xEnd: b.xEnd, xStepSize: b.xStepSize, yStart: b.yStart, yEnd: b.yEnd, yStepSize: b.yStepSize });
-      if (error) return setError(error);
+      if (error) {
+        setShowWarning(true);
+        setScrollToWarning((s) => ({ n: s.n + 1, within: '[aria-label="Bar Chart"]' }));
+        return setError(error);
+      }
     }
     const task = practiceTasks.find((t) => t.id === draft.practice.taskId)?.task;
     const taskError = hasMapping && draft.practice.activated && task && practiceTaskError(draft, task);
     if (taskError) return setError(taskError);
+    const iconError = mappingIconError(draft);
+    if (iconError) {
+      setShowWarning(true);
+      setScrollToWarning((s) => ({ n: s.n + 1 }));
+      return setError(iconError);
+    }
     const parsed = studySettings.safeParse(draft);
     if (!parsed.success) {
       setShowWarning(true);
-      setScrollToWarning((n) => n + 1);
+      setScrollToWarning((s) => ({ n: s.n + 1 }));
       const named = parsed.error.issues.find((i) => i.path.join(".").endsWith("startIcon.position") || i.path.at(-1) === "faq");
       if (named) return setError(named.message);
       return setError(id ? "Error: Could not update study." : "Error: Could not create study. Make sure fields are correctly set.");
@@ -464,63 +640,65 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
       navigate("/study/overview");
     } catch (err) {
       setShowWarning(true);
-      setScrollToWarning((n) => n + 1);
+      setScrollToWarning((s) => ({ n: s.n + 1 }));
       setError(errorMessage(err, id ? "Error: Could not update study." : "Error: Could not create study. Make sure fields are correctly set."));
     }
   }
 
-  const slots: { label: string; link: string; defaultLink: string; type: MediaType; set: (link: string) => void; instruction?: Instruction }[] = [
-    {
-      label: "Welcome audio",
-      link: draft.introduction.audio.link,
-      defaultLink: DEFAULT_MEDIA.introductionAudio,
-      type: "audio",
-      set: (link) => update((d) => ({ ...d, introduction: { ...d.introduction, audio: { link } } })),
-    },
-  ];
-  if (hasMapping) {
-    slots.push(
-      {
-        label: "Introduction video mental model practice task",
-        link: draft.introduction.video.link,
-        defaultLink: DEFAULT_MEDIA.introductionVideo,
-        type: "video",
-        set: (link) => update((d) => ({ ...d, introduction: { ...d.introduction, video: { link } } })),
-        instruction: {
-          label: "Instruction before the practice task",
-          kind: draft.introduction.instruction ?? "video",
-          text: draft.introduction.instructionText ?? "",
-          setKind: (instruction) => update((d) => ({ ...d, introduction: { ...d.introduction, instruction } })),
-          setText: (instructionText) => update((d) => ({ ...d, introduction: { ...d.introduction, instructionText } })),
-        },
-      },
-      {
-        label: "Practice audio",
-        link: draft.practice.audio.link,
-        defaultLink: DEFAULT_MEDIA.practiceAudio,
-        type: "audio",
-        set: (link) => update((d) => ({ ...d, practice: { ...d.practice, audio: { link } } })),
-      },
+  type Slot = { label: string; link: string; defaultLink: string; type: MediaType; set: (link: string) => void; instruction?: Instruction };
+  const renderSlot = (s: Slot) => {
+    const slot = <MediaSlot key={s.label} label={s.label} link={s.link} defaultLink={s.defaultLink} type={s.type} media={media} onChange={s.set} />;
+    return s.instruction ? (
+      <InstructionField key={s.label} instruction={s.instruction} showWarning={showWarning}>
+        {slot}
+      </InstructionField>
+    ) : (
+      slot
     );
-    if (draft.practice.failFeedback === "audio") {
-      slots.push({
-        label: "Practice fail audio",
-        link: draft.practice.failAudio.link,
-        defaultLink: DEFAULT_MEDIA.practiceFailAudio,
-        type: "audio",
-        set: (link) => update((d) => ({ ...d, practice: { ...d.practice, failAudio: { link } } })),
-      });
-    }
-  }
-  const mappingSlot = (n: 1 | 2, key: "video" | "audio", label: string) => {
-    const m = n === 1 ? draft.mapping1 : draft.mapping2;
-    if (!m) return;
+  };
+  const welcomeAudio: Slot = {
+    label: "Welcome audio",
+    link: draft.introduction.audio.link,
+    defaultLink: DEFAULT_MEDIA.introductionAudio,
+    type: "audio",
+    set: (link) => update((d) => ({ ...d, introduction: { ...d.introduction, audio: { link } } })),
+  };
+  // The introduction video and its instruction come only before the practice task, so they go with it.
+  const introductionVideo: Slot = {
+    label: "Introduction video mental model practice task",
+    link: draft.introduction.video.link,
+    defaultLink: DEFAULT_MEDIA.introductionVideo,
+    type: "video",
+    set: (link) => update((d) => ({ ...d, introduction: { ...d.introduction, video: { link } } })),
+    instruction: {
+      label: "Instruction before the practice task",
+      kind: draft.introduction.instruction ?? "video",
+      text: draft.introduction.instructionText ?? "",
+      setKind: (instruction) => update((d) => ({ ...d, introduction: { ...d.introduction, instruction } })),
+      setText: (instructionText) => update((d) => ({ ...d, introduction: { ...d.introduction, instructionText } })),
+    },
+  };
+  const practiceAudio: Slot = {
+    label: "Practice audio",
+    link: draft.practice.audio.link,
+    defaultLink: DEFAULT_MEDIA.practiceAudio,
+    type: "audio",
+    set: (link) => update((d) => ({ ...d, practice: { ...d.practice, audio: { link } } })),
+  };
+  const practiceFailAudio: Slot = {
+    label: "Practice fail audio",
+    link: draft.practice.failAudio.link,
+    defaultLink: DEFAULT_MEDIA.practiceFailAudio,
+    type: "audio",
+    set: (link) => update((d) => ({ ...d, practice: { ...d.practice, failAudio: { link } } })),
+  };
+  const mappingSlot = (n: 1 | 2, m: Mapping, key: "video" | "audio", label: string): Slot => {
     const setMapping = (patch: Partial<Mapping>) =>
       update((d) => {
         const current = n === 1 ? d.mapping1 : d.mapping2;
         return current ? { ...d, [`mapping${n}`]: { ...current, ...patch } } : d;
       });
-    slots.push({
+    return {
       label,
       link: m[key].link,
       defaultLink: key === "video" ? DEFAULT_MEDIA.mappingVideo : DEFAULT_MEDIA.mappingAudio,
@@ -537,37 +715,15 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
             },
           }
         : {}),
-    });
+    };
   };
-  mappingSlot(1, "video", "Icon explanation video");
-  mappingSlot(2, "video", "Second icon explanation video");
-  mappingSlot(1, "audio", "Mapping screen 1 audio");
-  mappingSlot(2, "audio", "Mapping screen 2 audio");
-  if (draft.barChart) {
-    slots.push(
-      {
-        label: "Bar chart tutorial video",
-        link: draft.barChart.video.link,
-        defaultLink: DEFAULT_MEDIA.barChartVideo,
-        type: "video",
-        set: (link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, video: { link } } } : d)),
-      },
-      {
-        label: "Bar chart screen audio",
-        link: draft.barChart.audio.link,
-        defaultLink: DEFAULT_MEDIA.barChartAudio,
-        type: "audio",
-        set: (link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, audio: { link } } } : d)),
-      },
-    );
-  }
-  slots.push({
+  const thankYouAudio: Slot = {
     label: "Thank you audio",
     link: draft.thankYou.audio.link,
     defaultLink: DEFAULT_MEDIA.thankYouAudio,
     type: "audio",
     set: (link) => update((d) => ({ ...d, thankYou: { ...d.thankYou, audio: { link } } })),
-  });
+  };
 
   return (
     <Folders.Provider value={loaderData.folders}>
@@ -577,14 +733,26 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
             <Title className="mb-0">{id ? loaderData.draft.topic : "Study creation"}</Title>
           </Section>
           <InfoBox>You can create new studies here. Media you upload here can be selected right away and also appear in Media overview.</InfoBox>
-          <div className="mt-6 flex justify-center">
+          <div className="my-6 flex justify-center">
             <Button type="button" onClick={() => setUploading(true)}>
               Upload media
             </Button>
           </div>
-          <Section className="px-0">
+          <article className={panel} aria-label="Study details">
+            <Title className="text-xl">Study details</Title>
             <TextField label="Name" required showWarning={showWarning} value={draft.topic} onChange={(topic) => set({ topic })} />
-            <TextField label="Description" multiline value={draft.description} onChange={(description) => set({ description })} />
+            <TextField label="Description" multiline help="Only visible to you." value={draft.description} onChange={(description) => set({ description })} />
+          </article>
+          <article className={panel} aria-label="Start of the study">
+            <Title className="text-xl">Start of the study</Title>
+            <RichTextField
+              label="Welcome message"
+              required
+              showWarning={showWarning}
+              value={draft.introduction.message}
+              onChange={(message) => update((d) => ({ ...d, introduction: { ...d.introduction, message } }))}
+            />
+            {renderSlot(welcomeAudio)}
             <RichTextField label="Consent Text" value={draft.consentText} onChange={(consentText) => set({ consentText })} />
             <TextField
               label="Link to external consent page"
@@ -593,27 +761,9 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
               value={draft.consentLink}
               onChange={(consentLink) => set({ consentLink })}
             />
-            <RichTextField
-              label="Welcome message"
-              required
-              showWarning={showWarning}
-              value={draft.introduction.message}
-              onChange={(message) => update((d) => ({ ...d, introduction: { ...d.introduction, message } }))}
-            />
-            <RichTextField
-              label="End of study message"
-              required
-              showWarning={showWarning}
-              value={draft.thankYou.message}
-              onChange={(message) => update((d) => ({ ...d, thankYou: { ...d.thankYou, message } }))}
-            />
-            <TextField
-              label="Survey"
-              placeholder="https://link-to-my-survey.org"
-              help="Optional. Enter the survey URL. You also need to set this up in your survey software to copy over the participant ID. The participant ID will be appended automatically; use {USER_ID} to place it elsewhere in the link, e.g. https://link-to-my-survey.org/?participant={USER_ID}"
-              value={draft.survey}
-              onChange={(survey) => set({ survey })}
-            />
+          </article>
+          <article className={panel} aria-label="Map settings">
+            <Title className="text-xl">Map settings</Title>
             <Field label="Screens" help="At least one required." warning={showWarning && !hasMapping && !draft.barChart}>
               <Checkbox label="Mapping screen 1" checked={!!draft.mapping1} onChange={(on) => set({ mapping1: on ? newMapping() : null })} />
               <Checkbox label="Mapping screen 2" checked={!!draft.mapping2} onChange={(on) => set({ mapping2: on ? newMapping() : null })} />
@@ -666,56 +816,34 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
             >
               <Checkbox label="Play instruction audio automatically" checked={!!draft.instructionAudio} onChange={(instructionAudio) => set({ instructionAudio })} />
             </Field>
+            {/* Study-wide settings for every Mapping screen, so here rather than in each Mapping Screen box. */}
             {hasMapping && (
               <>
                 <TextField
                   label="Wrong direction message"
                   placeholder={DEFAULT_DIRECTION_ERROR_MESSAGE}
-                  help="Shown when a participant draws an arrow to the start icon or away from the fixed icon. Leave empty for the default text."
+                  help={'Optional. Only used on Mapping screens with "Arrow direction?" on. Shown when a participant draws an arrow to the start icon or away from the fixed icon. Leave empty for the default text.'}
                   value={draft.directionErrorMessage ?? ""}
                   onChange={(directionErrorMessage) => set({ directionErrorMessage })}
                 />
                 <TextField
                   label="Missing path message"
                   placeholder={DEFAULT_PATH_ERROR_MESSAGE}
-                  help="Shown when a participant continues before arrows lead from the start icon to the fixed icon. Leave empty for the default text."
+                  help={'Optional. Only used on Mapping screens with "Arrow direction?" on. Shown when a participant continues before arrows lead from the start icon to the fixed icon. Leave empty for the default text.'}
                   value={draft.pathErrorMessage ?? ""}
                   onChange={(pathErrorMessage) => set({ pathErrorMessage })}
                 />
+                <ButtonLabelsField labels={draft.buttonLabels ?? {}} onChange={(key, text) => update((d) => ({ ...d, buttonLabels: { ...d.buttonLabels, [key]: text } }))} />
               </>
             )}
+          </article>
+          <article className={panel} aria-label="Practice task">
+            <Title className="text-xl">Practice task</Title>
             <Field label="Skip practice" help="Select to skip the practice stage.">
               <Checkbox label="Skip it" checked={!draft.practice.activated} onChange={(skip) => update((d) => ({ ...d, practice: { ...d.practice, activated: !skip } }))} />
             </Field>
             {hasMapping && draft.practice.activated && (
               <>
-                <Field label="Practice wrong answer" help="What participants get when their practice answer is wrong.">
-                  <Dropdown
-                    ariaLabel="Practice wrong answer"
-                    label={draft.practice.failFeedback === "audio" ? "Play fail audio" : "Show warning text"}
-                    items={[
-                      { key: "audio", label: "Play fail audio", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "audio" } })) },
-                      { key: "text", label: "Show warning text", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "text" } })) },
-                    ]}
-                  />
-                </Field>
-                {draft.practice.failFeedback === "text" && (
-                  <TextField
-                    label="Practice warning text"
-                    required
-                    multiline
-                    showWarning={showWarning}
-                    value={draft.practice.failText}
-                    onChange={(failText) => update((d) => ({ ...d, practice: { ...d.practice, failText } }))}
-                  />
-                )}
-                <TextField
-                  label="Practice help text"
-                  multiline
-                  help="Optional. Participants can open it with a Help button on the practice task."
-                  value={draft.practice.helpText ?? ""}
-                  onChange={(helpText) => update((d) => ({ ...d, practice: { ...d.practice, helpText } }))}
-                />
                 <Field
                   label="Practice task"
                   help={
@@ -737,22 +865,39 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
                     ]}
                   />
                 </Field>
+                {renderSlot(introductionVideo)}
+                {renderSlot(practiceAudio)}
+                <Field label="Practice wrong answer" help="What participants get when their practice answer is wrong.">
+                  <Dropdown
+                    ariaLabel="Practice wrong answer"
+                    label={draft.practice.failFeedback === "audio" ? "Play fail audio" : "Show warning text"}
+                    items={[
+                      { key: "audio", label: "Play fail audio", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "audio" } })) },
+                      { key: "text", label: "Show warning text", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "text" } })) },
+                    ]}
+                  />
+                </Field>
+                {draft.practice.failFeedback === "audio" && renderSlot(practiceFailAudio)}
+                {draft.practice.failFeedback === "text" && (
+                  <TextField
+                    label="Practice warning text"
+                    required
+                    multiline
+                    showWarning={showWarning}
+                    value={draft.practice.failText}
+                    onChange={(failText) => update((d) => ({ ...d, practice: { ...d.practice, failText } }))}
+                  />
+                )}
+                <TextField
+                  label="Practice help text"
+                  multiline
+                  help="Optional. Participants can open it with a Help button on the practice task."
+                  value={draft.practice.helpText ?? ""}
+                  onChange={(helpText) => update((d) => ({ ...d, practice: { ...d.practice, helpText } }))}
+                />
               </>
             )}
-          </Section>
-          <Section className="px-0">
-            <Title className="text-xl">Videos And Audio</Title>
-            {slots.map((s) => {
-              const slot = <MediaSlot key={s.label} label={s.label} link={s.link} defaultLink={s.defaultLink} type={s.type} media={media} onChange={s.set} />;
-              return s.instruction ? (
-                <InstructionField key={s.label} instruction={s.instruction} showWarning={showWarning}>
-                  {slot}
-                </InstructionField>
-              ) : (
-                slot
-              );
-            })}
-          </Section>
+          </article>
           {draft.mapping1 && (
             <MappingSection
               n={1}
@@ -762,7 +907,10 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
               onChange={(mapping1) => set({ mapping1 })}
               onReminder={(reminder) => update((d) => (d.mapping1 ? { ...d, mapping1: { ...d.mapping1, reminder } } : d))}
               onFaq={(f) => update((d) => (d.mapping1 ? { ...d, mapping1: { ...d.mapping1, faq: f(d.mapping1.faq ?? []) } } : d))}
-            />
+            >
+              {renderSlot(mappingSlot(1, draft.mapping1, "video", "Icon explanation video"))}
+              {renderSlot(mappingSlot(1, draft.mapping1, "audio", "Mapping screen 1 audio"))}
+            </MappingSection>
           )}
           {draft.mapping2 && (
             <MappingSection
@@ -773,9 +921,49 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
               onChange={(mapping2) => set({ mapping2 })}
               onReminder={(reminder) => update((d) => (d.mapping2 ? { ...d, mapping2: { ...d.mapping2, reminder } } : d))}
               onFaq={(f) => update((d) => (d.mapping2 ? { ...d, mapping2: { ...d.mapping2, faq: f(d.mapping2.faq ?? []) } } : d))}
-            />
+            >
+              {renderSlot(mappingSlot(2, draft.mapping2, "video", "Second icon explanation video"))}
+              {renderSlot(mappingSlot(2, draft.mapping2, "audio", "Mapping screen 2 audio"))}
+            </MappingSection>
           )}
-          {draft.barChart && <BarChartSection barChart={draft.barChart} media={media} showWarning={showWarning} onChange={(barChart) => set({ barChart })} />}
+          {draft.barChart && (
+            <BarChartSection barChart={draft.barChart} media={media} showWarning={showWarning} onChange={(barChart) => set({ barChart })}>
+              <MediaSlot
+                label="Bar chart tutorial video"
+                link={draft.barChart.video.link}
+                defaultLink={DEFAULT_MEDIA.barChartVideo}
+                type="video"
+                media={media}
+                onChange={(link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, video: { link } } } : d))}
+              />
+              <MediaSlot
+                label="Bar chart screen audio"
+                link={draft.barChart.audio.link}
+                defaultLink={DEFAULT_MEDIA.barChartAudio}
+                type="audio"
+                media={media}
+                onChange={(link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, audio: { link } } } : d))}
+              />
+            </BarChartSection>
+          )}
+          <article className={panel} aria-label="End of the study">
+            <Title className="text-xl">End of the study</Title>
+            <RichTextField
+              label="End of study message"
+              required
+              showWarning={showWarning}
+              value={draft.thankYou.message}
+              onChange={(message) => update((d) => ({ ...d, thankYou: { ...d.thankYou, message } }))}
+            />
+            {renderSlot(thankYouAudio)}
+            <TextField
+              label="Survey"
+              placeholder="https://link-to-my-survey.org"
+              help="Optional. Enter the survey URL. You also need to set this up in your survey software to copy over the participant ID. The participant ID will be appended automatically; use {USER_ID} to place it elsewhere in the link, e.g. https://link-to-my-survey.org/?participant={USER_ID}"
+              value={draft.survey}
+              onChange={(survey) => set({ survey })}
+            />
+          </article>
           <Section className="flex justify-end gap-3 px-0">
             <Button type="button" variant="destructive" onClick={() => navigate("/study/overview")}>
               Cancel

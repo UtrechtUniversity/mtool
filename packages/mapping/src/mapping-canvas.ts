@@ -1,4 +1,4 @@
-import { customIconNameError, type MappingLayout, type ParticipantIcon, type PlaceIcons } from "@mtool/schemas";
+import { BUTTON_LABELS, customIconNameError, type ButtonLabelTexts, type MappingLayout, type ParticipantIcon, type PlaceIcons } from "@mtool/schemas";
 import { Canvas, FabricImage, FabricText, Group, Point, Polygon, Rect, Textbox, util, type FabricObject, type TPointerEvent, type TPointerEventInfo } from "fabric";
 import {
   ARROW_LABEL_FONT_SIZE,
@@ -10,11 +10,13 @@ import {
   arrowSettings,
   canvasSettings,
   clampView,
+  clearOfLeftPanel,
   connectionGeometry,
   distance,
   factorSettings,
   freeSpot,
   fromView,
+  LARGE_CANVAS,
   mappingButtonPlaces,
   NO_ZOOM,
   outsideMappingArea,
@@ -83,18 +85,22 @@ export interface MappingCanvasOptions {
   onIconLabels?: (labels: IconLabel[]) => void;
   /** Called with the buttons of the right panel drawn on the canvas whenever they move or the mouse enters or leaves one (#244). */
   onButtonLabels?: (labels: ButtonLabel[]) => void;
+  /** The texts of those labels (#300); absent: the defaults. */
+  buttonLabels?: ButtonLabelTexts;
   /** The participant can add and name concepts (#25); the left panel then keeps a row free for the box to do so. */
   customIcons?: boolean;
   /** Called with that row, in CSS pixels on the canvas, whenever the screen is laid out. */
   onNewConceptBox?: (box: Box) => void;
   /** Called with the zoom of the drawing area (#37) when the screen is ready and whenever it changes. */
-  onZoom?: (zoom: number) => void;
+  onZoom?: (view: View) => void;
   /** Off: the mouse wheel does not zoom (#242); a pinch on a touchpad or tablet and the buttons still do. Default on. */
   wheelZoom?: boolean;
   /** How icons go from the left panel onto the canvas (#28): dragged, or clicked and then a spot clicked. Absent: both, as in the Practice task editor. */
   placeIcons?: PlaceIcons;
   /** The page shows the zoom buttons (`zoomButtonPlaces`) over the drawing area, so icons are not placed under them (#242). */
   zoomButtons?: boolean;
+  /** The canvas is `LARGE_CANVAS` times the drawing area, which shows at 100% as before, so the participant can zoom out (#304). */
+  largeCanvas?: boolean;
   playAudio: (src: string) => void;
 }
 
@@ -156,6 +162,8 @@ interface Factor {
   home: XY;
   /** Where it is, unzoomed; `image` shows it at the zoom of the drawing area. */
   at: XY;
+  /** On the canvas rather than in the left panel; on the larger canvas (#304) a place left of the panel's edge can be either. */
+  placed: boolean;
 }
 
 // A concept the participant added is drawn at this size and scaled to the icon size.
@@ -195,12 +203,12 @@ interface Connection {
   object: Group;
 }
 
-type Selection = { kind: "factor"; factor: Factor } | { kind: "connection"; connection: Connection } | { kind: "arrowButton"; weight: number } | { kind: "question" };
+type Selection = { kind: "factor"; factor: Factor } | { kind: "connection"; connection: Connection } | { kind: "arrowButton"; weight: number } | { kind: "question" } | { kind: "bin" };
 
 type ArrowDrawing = { state: "notStarted" } | { state: "typeSelected"; weight: number } | { state: "tailPositioned"; weight: number; from: Factor };
 
 /** An icon pressed and possibly being dragged: where the press started and where the icon was. */
-type Drag = { factor: Factor; start: XY; from: XY; moved: boolean };
+type Drag = { factor: Factor; start: XY; from: XY; fromPlaced: boolean; moved: boolean };
 
 // fabric ignores clip paths when it looks for the object under the pointer, so the part of a zoomed
 // icon or arrow hidden behind a panel would still take the clicks meant for the panel.
@@ -352,6 +360,8 @@ const DRAG_DISTANCE = 8;
 
 const isTouch = (e: TPointerEvent) => ("pointerType" in e ? e.pointerType === "touch" : "touches" in e);
 
+const zoomSteps = (zoom: number) => Math.log(zoom) / Math.log(ZOOM_STEP);
+
 export class MappingCanvas {
   readonly canvas: Canvas;
   private readonly panels: Rect[];
@@ -372,6 +382,7 @@ export class MappingCanvas {
   private drag: Drag | null = null;
   private audioCue = false;
   private blockUI = false;
+  private blockBin = false;
   // Works around double events on iOS, as in the reference version.
   private disabledFactor: Factor | null = null;
   private hoveredFactor: Factor | null = null;
@@ -445,7 +456,7 @@ export class MappingCanvas {
     this.canvas.requestRenderAll();
     this.emitIconLabels();
     this.emitButtonLabels();
-    o.onZoom?.(this.view.zoom);
+    o.onZoom?.(this.view);
   }
 
   private buttonPlaces(): ButtonPlaces {
@@ -470,15 +481,17 @@ export class MappingCanvas {
     return this.o.startIconName || fixedIconName(this.o.startIcon ?? "");
   }
 
+  /** Fixed on the drawing area like the icons, so it zooms and moves with it (#303). */
   private placePracticeImage() {
-    const { cs, practiceImage: image } = this;
+    const { cs, practiceImage: image, view } = this;
     if (!image) return;
     const scale = Math.min(cs.practiceImageHeight / image.height, cs.availableWidth / image.width);
-    image.scale(scale);
-    image.set({
-      left: cs.w - cs.rightSideWidth - cs.practiceImageMargin - (image.width * scale) / 2,
-      top: cs.practiceImageMargin + (image.height * scale) / 2,
+    image.scale(scale * view.zoom);
+    const at = toView(cs, view, {
+      x: cs.w - cs.rightSideWidth - cs.practiceImageMargin - (image.width * scale) / 2,
+      y: cs.practiceImageMargin + (image.height * scale) / 2,
     });
+    image.set({ left: at.x, top: at.y, clipPath: this.reachesPanels ? this.clip : undefined });
     image.setCoords();
   }
 
@@ -497,7 +510,7 @@ export class MappingCanvas {
     this.as = arrowSettings(this.cs, this.o.mappingType, this.o.arrows, this.o.ownPractice, this.o.textButtons, this.o.reminderButton);
     const { cs, fs, as } = this;
     if (fs.newConceptBox) this.o.onNewConceptBox?.(fs.newConceptBox);
-    this.view = clampView(cs, { zoom: this.view.zoom, x: (this.view.x * cs.availableWidth) / old.availableWidth, y: (this.view.y * cs.h) / old.h });
+    this.view = clampView(cs, { zoom: this.view.zoom, x: (this.view.x * cs.availableWidth) / old.availableWidth, y: (this.view.y * cs.h) / old.h }, this.scale);
 
     this.canvas.setDimensions({ width, height });
     layoutPanels(this.panels, cs);
@@ -524,6 +537,7 @@ export class MappingCanvas {
     this.canvas.requestRenderAll();
     this.emitIconLabels();
     this.emitButtonLabels();
+    this.o.onZoom?.(this.view);
   }
 
   private addArrowButton(weight: number, pos: XY) {
@@ -548,8 +562,8 @@ export class MappingCanvas {
     this.canvas.add(button);
   }
 
-  private addFactor(icon: Omit<Factor, "at">) {
-    const f: Factor = { ...icon, at: { x: icon.image.left, y: icon.image.top } };
+  private addFactor(icon: Omit<Factor, "at" | "placed">) {
+    const f: Factor = { ...icon, at: { x: icon.image.left, y: icon.image.top }, placed: icon.fixed || icon.custom };
     this.placeFactor(f);
     this.factors.push(f);
     // A union of fabric classes has no single `on` overload, so the handlers go through FabricObject.
@@ -596,11 +610,12 @@ export class MappingCanvas {
   }
 
   private emitButtonLabels() {
+    const texts = this.o.buttonLabels ?? BUTTON_LABELS;
     const named: [string, string, FabricObject | undefined][] = [
-      ["replay", "Replay", this.buttons.get("replay")],
-      ["question", "Question", this.buttons.get("question")],
-      ["bin", "Delete", this.buttons.get("bin")],
-      ...this.as.used.map((w): [string, string, FabricObject | undefined] => [`arrow${w}`, arrowName(w, this.as.used), this.arrowButtons.get(w)]),
+      ["replay", texts.replay, this.buttons.get("replay")],
+      ["question", texts.question, this.buttons.get("question")],
+      ["bin", texts.bin, this.buttons.get("bin")],
+      ...this.as.used.map((w): [string, string, FabricObject | undefined] => [`arrow${w}`, arrowName(w, this.as.used, texts), this.arrowButtons.get(w)]),
       ["next", "Next", this.buttons.get("next")],
     ];
     this.o.onButtonLabels?.(
@@ -647,7 +662,7 @@ export class MappingCanvas {
       top,
       width: Math.max(0, Math.min(area.right, box.left + box.width + m / 2) - left),
       height: Math.max(0, Math.min(this.cs.h, box.top + box.height + my / 2) - top),
-      clipPath: inDrawingArea && this.view.zoom !== 1 ? this.clip : undefined,
+      clipPath: inDrawingArea && this.reachesPanels ? this.clip : undefined,
       originX: "left",
       originY: "top",
       fill: HIGHLIGHT_COLOR,
@@ -677,9 +692,9 @@ export class MappingCanvas {
 
   // Interaction ---------------------------------------------------------
 
-  /** With the mouse at 100% an empty click acts at once, as in the reference version; zoomed in or by touch it acts on release. */
+  /** With the mouse and nothing to move an empty click acts at once, as in the reference version; otherwise or by touch it acts on release. */
   private onEmptyDown(p: XY, e: TPointerEvent) {
-    if (this.view.zoom === 1 && !isTouch(e)) this.onEmptyClick(p);
+    if (!this.canPan(this.view) && !isTouch(e)) this.onEmptyClick(p);
     else this.pendingClick = p;
   }
 
@@ -687,28 +702,29 @@ export class MappingCanvas {
     // Clicking beside the icons cancels a started arrow, as clicking its start again does (#28).
     if (this.drawing.state === "tailPositioned") this.undoArrowStart(this.drawing.weight);
     if (this.drawing.state !== "notStarted") return;
-    const p = this.unzoomed(shown);
     const selected = this.selection;
     this.removeHighlight();
-    if (selected?.kind !== "factor" || !this.canMove(selected.factor) || !this.canLeavePanel(selected.factor, "click")) return;
-    if (this.canPlace(selected.factor, p, false)) {
-      this.moveFactor(selected.factor, p);
+    // Icons on the canvas move by dragging only (#28), so a click beside a selected one just cancels it (#264).
+    if (selected?.kind !== "factor" || this.isOnCanvas(selected.factor) || !this.canMove(selected.factor) || !this.canLeavePanel(selected.factor, "click")) return;
+    const p = this.dropPlace(selected.factor, shown, false);
+    if (p) {
+      this.moveFactor(selected.factor, p, true);
       this.redrawConnections(selected.factor);
       this.o.onChange?.();
     }
     this.disableFactorForShortTime(selected.factor);
   }
 
-  // Dragging an icon (#15), next to clicking it and then a spot on the canvas as in the reference version.
-  // The study chooses one of them for icons in the left panel (#28); icons on the canvas can always be dragged.
+  // Dragging an icon (#15), or clicking it and then a spot on the canvas as in the reference version, takes it out of
+  // the left panel; the study chooses one of them (#28). Icons on the canvas are only dragged (#264).
 
   private canLeavePanel(f: Factor, way: PlaceIcons) {
     return this.isOnCanvas(f) || (this.o.placeIcons ?? way) === way;
   }
 
   private startDrag(f: Factor, p: XY) {
-    if (this.drawing.state !== "notStarted" || this.audioCue || !this.canMove(f) || !this.canLeavePanel(f, "drag")) return;
-    this.drag = { factor: f, start: { x: p.x, y: p.y }, from: f.at, moved: false };
+    if (this.drawing.state !== "notStarted" || this.audioCue || this.selection?.kind === "bin" || !this.canMove(f) || !this.canLeavePanel(f, "drag")) return;
+    this.drag = { factor: f, start: { x: p.x, y: p.y }, from: f.at, fromPlaced: f.placed, moved: false };
   }
 
   private onDragMove(shown: XY) {
@@ -719,7 +735,7 @@ export class MappingCanvas {
       d.moved = true;
       this.removeHighlight();
     }
-    this.moveFactor(d.factor, this.unzoomed(shown));
+    this.moveFactor(d.factor, this.unzoomed(shown), this.inDrawingArea(shown));
     this.redrawConnections(d.factor);
   }
 
@@ -728,7 +744,7 @@ export class MappingCanvas {
     const d = this.drag;
     this.drag = null;
     if (!d?.moved) return;
-    this.moveFactor(d.factor, d.from);
+    this.moveFactor(d.factor, d.from, d.fromPlaced);
     this.redrawConnections(d.factor);
   }
 
@@ -737,14 +753,22 @@ export class MappingCanvas {
     const d = this.drag;
     this.drag = null;
     if (!d?.moved) return;
-    const p = this.unzoomed(shown);
-    this.moveFactor(d.factor, this.canPlace(d.factor, p, true) ? p : d.from);
+    const p = this.dropPlace(d.factor, shown, true);
+    this.moveFactor(d.factor, p ?? d.from, p ? true : d.fromPlaced);
     this.redrawConnections(d.factor);
     this.removeHighlight();
   }
 
   private onFactor(f: Factor) {
     if (this.disabledFactor === f) return;
+    if (this.selection?.kind === "bin") {
+      this.reset();
+      if (this.isOnCanvas(f) && !f.fixed) {
+        this.removeFactor(f);
+        this.disableFactorForShortTime(f);
+        return;
+      }
+    }
     // With dragging chosen, an icon in the left panel is not selected: its highlight would suggest that a click on the canvas places it.
     if (!this.audioCue && !this.canLeavePanel(f, "click")) return;
     if (this.selection?.kind === "factor" && this.selection.factor === f) this.removeHighlight();
@@ -796,7 +820,10 @@ export class MappingCanvas {
   }
 
   private onConnection(c: Connection) {
-    if (this.selection?.kind === "connection" && this.selection.connection === c) this.removeHighlight();
+    if (this.selection?.kind === "bin") {
+      this.removeConnection(c);
+      this.reset();
+    } else if (this.selection?.kind === "connection" && this.selection.connection === c) this.removeHighlight();
     else this.drawHighlight(c.object, { kind: "connection", connection: c });
   }
 
@@ -807,20 +834,24 @@ export class MappingCanvas {
     if (question) this.drawHighlight(question, { kind: "question" });
   }
 
-  /** Removes the selected arrow, or puts the selected icon back in the left panel with its arrows; an added concept is deleted. */
+  /** The icon or arrow clicked after the bin is removed (#204); clicking the bin again cancels that. */
   private onBin() {
-    if (this.drawing.state === "notStarted") {
-      const s = this.selection;
-      if (s?.kind === "factor" && s.factor.custom) {
-        this.removeCustomIcon(s.factor);
-      } else if (s?.kind === "factor" && !s.factor.fixed) {
-        for (const c of this.connectionsOf(s.factor)) this.removeConnection(c);
-        this.moveFactor(s.factor, s.factor.home);
-      } else if (s?.kind === "connection") {
-        this.removeConnection(s.connection);
-      }
-    }
+    if (this.blockBin) return;
+    // Works around double events on iOS, as for the arrow buttons; also when cancelling, or the duplicate turns it on again.
+    this.blockBin = true;
+    setTimeout(() => (this.blockBin = false), 500);
+    const cancel = this.selection?.kind === "bin";
     this.reset();
+    const bin = this.buttons.get("bin");
+    if (cancel || !bin) return;
+    this.drawHighlight(bin, { kind: "bin" });
+  }
+
+  /** Puts an icon back in the left panel without its arrows; an added concept is deleted. */
+  private removeFactor(f: Factor) {
+    if (f.custom) return this.removeCustomIcon(f);
+    for (const c of this.connectionsOf(f)) this.removeConnection(c);
+    this.moveFactor(f, f.home, false);
   }
 
   /**
@@ -853,12 +884,13 @@ export class MappingCanvas {
 
   // Zoom (#37) ------------------------------------------------------------
 
+  // The buttons go to the next power of ZOOM_STEP, so they come back to exactly 100% from the lowest zoom (#304).
   zoomIn() {
-    this.zoomAround(this.view.zoom * ZOOM_STEP);
+    this.zoomAround(ZOOM_STEP ** (Math.floor(zoomSteps(this.view.zoom) + 1e-9) + 1));
   }
 
   zoomOut() {
-    this.zoomAround(this.view.zoom / ZOOM_STEP);
+    this.zoomAround(ZOOM_STEP ** (Math.ceil(zoomSteps(this.view.zoom) - 1e-9) - 1));
   }
 
   resetZoom() {
@@ -866,19 +898,39 @@ export class MappingCanvas {
   }
 
   private zoomAround(zoom: number, at: XY = { x: this.cs.mappingCenterX, y: this.cs.h / 2 }) {
-    this.setView(zoomAt(this.cs, this.view, zoom, at));
+    this.setView(zoomAt(this.cs, this.view, zoom, at, this.scale));
+  }
+
+  private get scale() {
+    return this.o.largeCanvas ? LARGE_CANVAS : 1;
+  }
+
+  /** Whether more of the canvas than shows at `v` can be moved into view. */
+  private canPan(v: View) {
+    return this.scale * v.zoom > 1;
+  }
+
+  /** Whether the drawing area shows other than at 100% and in the middle. */
+  private get viewMoved() {
+    return this.view.zoom !== 1 || this.view.x !== 0 || this.view.y !== 0;
+  }
+
+  /** Whether what is on the drawing area can reach over the panels: on the larger canvas also at 100% in the middle (#304). */
+  private get reachesPanels() {
+    return this.viewMoved || this.scale > 1;
   }
 
   private setView(v: View) {
-    this.view = clampView(this.cs, v);
+    this.view = clampView(this.cs, v, this.scale);
     for (const f of this.factors) this.placeFactor(f);
+    this.placePracticeImage();
     this.redrawConnections();
     const s = this.selection;
     const target = s?.kind === "factor" ? s.factor.image : s?.kind === "connection" ? s.connection.object : null;
     if (s && target) this.drawHighlight(target, s);
     this.canvas.requestRenderAll();
     this.emitIconLabels();
-    this.o.onZoom?.(this.view.zoom);
+    this.o.onZoom?.(this.view);
   }
 
   /** Zooms with the mouse wheel or a pinch on a touchpad, and with a pinch on a touch screen; dragging the empty drawing area moves it. */
@@ -906,7 +958,7 @@ export class MappingCanvas {
       }
       if (!this.panFrom || this.pinch) return;
       const { view } = this.panFrom;
-      if (view.zoom !== 1) this.setView({ ...view, x: view.x + at.x - this.panFrom.at.x, y: view.y + at.y - this.panFrom.at.y });
+      if (this.canPan(view)) this.setView({ ...view, x: view.x + at.x - this.panFrom.at.x, y: view.y + at.y - this.panFrom.at.y });
     });
     canvas.on("mouse:up", () => {
       const click = this.pendingClick;
@@ -931,7 +983,7 @@ export class MappingCanvas {
       this.touches.set(e.pointerId, canvas.getViewportPoint(e));
       if (!this.pinch || this.touches.size !== 2) return;
       const now = this.pinchNow();
-      const v = zoomAt(this.cs, this.view, (this.view.zoom * now.distance) / this.pinch.distance, this.pinch.middle);
+      const v = zoomAt(this.cs, this.view, (this.view.zoom * now.distance) / this.pinch.distance, this.pinch.middle, this.scale);
       this.setView({ ...v, x: v.x + now.middle.x - this.pinch.middle.x, y: v.y + now.middle.y - this.pinch.middle.y });
       this.pinch = now;
     });
@@ -951,7 +1003,7 @@ export class MappingCanvas {
   /** Shows an icon at its place at the zoom of the drawing area; icons in the left panel are not zoomed. */
   private placeFactor(f: Factor) {
     const onCanvas = this.isOnCanvas(f);
-    const zoomed = onCanvas && this.view.zoom !== 1;
+    const zoomed = onCanvas && this.reachesPanels;
     const size = this.fs.iconSize * (onCanvas ? this.view.zoom : 1);
     if (f.image instanceof FabricImage) sizeImage(f.image, size);
     else f.image.scale(size / CONCEPT_SIZE);
@@ -1030,6 +1082,17 @@ export class MappingCanvas {
     return !reached.has(end);
   }
 
+  /**
+   * Where `f` released at `shown` goes, or null when it may not go there: clear of the left panel on the screen, where
+   * the panel is not zoomed but the icon is (#265). When that place is taken, the released point itself, as before.
+   */
+  private dropPlace(f: Factor, shown: XY, dragged: boolean): XY | null {
+    const clear = clearOfLeftPanel(this.cs, this.fs.iconSize * this.view.zoom, shown);
+    // On the larger canvas (#304) the panels cover part of it, so a place is only taken from the drawing area on the screen.
+    const places = [clear, shown].filter((p) => this.inDrawingArea(p)).map((p) => fromView(this.cs, this.view, p));
+    return places.find((p) => this.canPlace(f, p, dragged)) ?? null;
+  }
+
   /** A point on the screen as a point of the unzoomed drawing area; the panels are not zoomed. */
   private unzoomed(shown: XY): XY {
     return this.inDrawingArea(shown) ? fromView(this.cs, this.view, shown) : { x: shown.x, y: shown.y };
@@ -1039,24 +1102,29 @@ export class MappingCanvas {
   private canPlace(f: Factor, p: XY, dragged: boolean) {
     const tooClose = this.factors.some((o) => !(dragged && o === f) && distance(p, o.at) < this.fs.minIconDistance);
     // Regular icons keep the reference check on their centre; the practice target is new and stays fully off the left panel.
-    const overLeftPanel = f.fixed && p.x - this.fs.iconSize / 2 < this.cs.leftSideWidth;
+    const overLeftPanel = f.fixed && toView(this.cs, this.view, p).x - (this.fs.iconSize * this.view.zoom) / 2 < this.cs.leftSideWidth;
     const underButtons = !!this.o.zoomButtons && underZoomButtons(this.cs, this.fs.iconSize, this.view, p);
-    return !tooClose && !overLeftPanel && !underButtons && !outsideMappingArea(this.cs, this.fs.iconSize, p);
+    // On the larger canvas (#304) an icon also shows within the drawing area, so at 100% the edges are where they were.
+    const offScreen = this.scale > 1 && outsideMappingArea(this.cs, this.fs.iconSize * this.view.zoom, toView(this.cs, this.view, p));
+    return !tooClose && !overLeftPanel && !underButtons && !offScreen && !outsideMappingArea(this.cs, this.fs.iconSize, p, this.scale);
   }
 
   private isOnCanvas(f: Factor) {
-    return f.at.x > this.cs.leftSideWidth;
+    return f.placed;
   }
 
+  // The reference version waited 1 s, which swallowed a second click meant to drop the highlight (#264). fabric already
+  // ignores the mouse events a browser sends after a touch, so this only needs to catch an event repeated for one press.
   private disableFactorForShortTime(f: Factor) {
     this.disabledFactor = f;
     setTimeout(() => {
       if (this.disabledFactor === f) this.disabledFactor = null;
-    }, 1000);
+    }, 300);
   }
 
-  private moveFactor(f: Factor, p: XY) {
+  private moveFactor(f: Factor, p: XY, placed: boolean) {
     f.at = p;
+    f.placed = placed;
     this.placeFactor(f);
     this.canvas.bringObjectToFront(f.image);
     this.canvas.requestRenderAll();
@@ -1089,7 +1157,7 @@ export class MappingCanvas {
     const half = (f: Factor) => ({ x: this.sizeOf(f).w / 2, y: this.sizeOf(f).h / 2 });
     const g = connectionGeometry(from.at, to.at, half(from), half(to), as.margin, as.minLength);
     const arrow = arrowObject(g.start, g.length, as.headSize, as.lineWidth[weight]!, weight, arrowLabel(weight, as.used), g.angle);
-    if (this.view.zoom === 1) return arrow;
+    if (!this.reachesPanels) return arrow;
     const center = toView(this.cs, this.view, arrow.getCenterPoint());
     arrow.scale(this.view.zoom);
     arrow.setPositionByOrigin(new Point(center.x, center.y), "center", "center");
@@ -1122,6 +1190,11 @@ export class MappingCanvas {
     return this.connections.map((c) => [c.from.name, c.to.name, c.weight]);
   }
 
+  /** Names of the icons the participant placed on the canvas; the fixed icons are always there. */
+  placedIcons(): string[] {
+    return this.factors.filter((f) => !f.fixed && this.isOnCanvas(f)).map((f) => f.name);
+  }
+
   /** Names of the concepts the participant added. */
   customIcons(): string[] {
     return this.factors.filter((f) => f.custom).map((f) => f.name);
@@ -1137,6 +1210,7 @@ export class MappingCanvas {
         fixed: f.fixed,
         ...(f.start ? { start: true } : {}),
         ...(f.custom ? { custom: true } : {}),
+        placed: this.isOnCanvas(f),
         ...f.at,
         ...this.sizeOf(f),
       })),
@@ -1164,7 +1238,7 @@ export class MappingCanvas {
     const scaled = (p: XY) => ({ x: cs.leftSideWidth + ((p.x - old.leftSideWidth) * cs.availableWidth) / old.availableWidth, y: (p.y * cs.h) / old.h });
     this.factors.forEach((f, i) => {
       const p = s.icons[i];
-      if (p) this.moveFactor(f, scaled(p));
+      if (p) this.moveFactor(f, scaled(p), true);
     });
     for (const c of s.custom ?? []) this.placeCustomIcon(c.name, scaled(c));
     for (const [from, to, weight] of s.connections) {

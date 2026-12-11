@@ -1,4 +1,3 @@
-import type { ArrowFlags } from "@mtool/mapping";
 import { ALL_ARROWS, newPracticeTask, practiceTaskError, practiceTaskName, type MediaEntry, type MediaFolder, type PracticeTask, type PracticeTaskEntry } from "@mtool/schemas";
 import { Button } from "@mtool/ui/components/button";
 import { useState } from "react";
@@ -9,9 +8,6 @@ import { PracticeTaskEditor } from "../components/practice-task-editor";
 import { api, errorMessage, loadError } from "../lib/api";
 import { setError, setMessage } from "../lib/store";
 import type { Route } from "./+types/practice-creation";
-
-// A saved Practice task can be used in studies with any arrow settings, so it is drawn with every arrow.
-const ARROWS: ArrowFlags = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   const [media, folders] = await Promise.all([api.media().catch(() => [] as MediaEntry[]), api.folders().catch(() => [] as MediaFolder[])]);
@@ -78,7 +74,7 @@ export default function PracticeCreation({ loaderData }: Route.ComponentProps) {
             <p className="text-sm">{entry.studies.map((s) => s.topic).join(", ")}</p>
           </Field>
         )}
-        <PracticeTaskEditor task={task} arrows={ARROWS} media={media} folders={folders} onChange={(f) => setTask((t) => f(t))} />
+        <PracticeTaskEditor task={task} media={media} folders={folders} onChange={(f) => setTask((t) => f(t))} />
         <Section className="flex justify-end gap-3 px-0">
           <Button type="button" variant="destructive" onClick={() => navigate("/practice/overview")}>
             Cancel
