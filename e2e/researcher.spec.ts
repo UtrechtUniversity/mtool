@@ -39,7 +39,7 @@ test("register, verify and log in", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Thank you for your registration!" })).toBeVisible();
   await expect(page.getByText(email)).toBeVisible();
   await expect(page.getByText("It can take a few minutes before the email arrives.")).toBeVisible();
-  await expect(page.getByText("no-reply@m-tool.org")).toBeVisible();
+  await expect(page.getByText("m-tool@uu.nl")).toBeVisible();
 
   // Through the app's links: a page.goto can collide with a navigation the page is still making.
   await page.getByRole("navigation").getByRole("link", { name: "Log in" }).click();
@@ -49,7 +49,7 @@ test("register, verify and log in", async ({ page }) => {
   await expect(page.getByText("Your account has not been verified!")).toBeVisible();
   await page.getByRole("button", { name: "Resent verification" }).click();
   await expect(page.getByRole("heading", { name: "Resend activation" })).toBeVisible();
-  await expect(page.getByText("no-reply@m-tool.org")).toBeVisible();
+  await expect(page.getByText("m-tool@uu.nl")).toBeVisible();
 
   const link = await mailedLink(page.request, email);
   await page.goto(link);
@@ -159,7 +159,7 @@ test("a login in another tab also ends the timeout", async ({ page }) => {
 test("reset a forgotten password and cancel the account", async ({ page }) => {
   const { email } = await uiLogin(page);
   await page.goto(`${ADMIN}/reset-request`);
-  await expect(page.getByText("no-reply@m-tool.org")).toBeVisible();
+  await expect(page.getByText("m-tool@uu.nl")).toBeVisible();
   await page.getByPlaceholder("Your Email").fill(email);
   await page.getByRole("button", { name: "Request password reset" }).click();
   await expect(page.getByText("A mail has been sent to reset your password.")).toBeVisible();
