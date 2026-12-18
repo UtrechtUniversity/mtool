@@ -1,7 +1,7 @@
 import { arrowSettings, axisSettings, canvasSettings, factorSettings, rightPanelLayout, type MappingType, type XY } from "@mtool/mapping";
-import { newStudy, type StudySettings } from "@mtool/schemas";
+import { newBarChart, newStudy, type StudySettings } from "@mtool/schemas";
 import { expect, test, type Page } from "@playwright/test";
-import { submit } from "./canvas";
+import { cancelSubmit, createStudy, exportRows, studySettings, submit } from "./canvas";
 import { API, apiAccount, PARTICIPANT } from "./helpers";
 
 const W = 1280;
@@ -24,7 +24,7 @@ function settings(): StudySettings {
     introduction: { ...s.introduction, message: "Welcome to the study" },
     thankYou: { ...s.thankYou, message: "Thank you for taking part" },
     mapping2: null,
-    barChart: { ...s.barChart!, title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
+    barChart: { ...newBarChart(), title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
   };
 }
 
@@ -163,6 +163,43 @@ test("a participant goes through the whole study and their model is exported", a
   expect(await newId()).not.toContain(userId);
 });
 
+test.describe("in a time zone other than UTC", () => {
+  // Without this the test would also pass on a computer in UTC, such as CI, when the export has local times.
+  test.use({ timezoneId: "Asia/Dhaka" });
+
+  test("the export has the start and finish time of a session in UTC, and the finish is the final submit (#371)", async ({ page }) => {
+    await apiAccount(page.request);
+    const id = await createStudy(page.request, studySettings({ practice: { ...studySettings().practice, activated: false } }));
+    await page.goto(`${PARTICIPANT}/studies/${id}?persist=false`);
+    await page.getByRole("button", { name: "Start" }).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    await waitForCanvas(page, "mapping1");
+    const l = layout("mapping1", 3);
+    const a = { x: 500, y: 300 };
+    await place(page, l.icon(0), a);
+    await connect(page, l.arrow(3), a, l.fixed);
+    await click(page, l.next);
+    await cancelSubmit(page);
+    await page.clock.fastForward(60_000);
+    await click(page, l.next);
+    const before = await page.evaluate(() => Date.now());
+    await submit(page);
+    await expect(page.getByText("Thank you for taking part")).toBeVisible();
+    const after = await page.evaluate(() => Date.now());
+
+    const rows = await exportRows(page.request, id, (r) => expect(r[1]).toMatch(/ UTC \d{4}$/));
+    const row = rows[1]!.split(",");
+    const times = [row[1]!, row[4]!, row.at(-1)!];
+    for (const time of times) expect(time).toMatch(/^\w{3} \w{3} \d{2} \d{2}:\d{2}:\d{2} UTC \d{4}$/);
+    const [total, screen, finished] = times.map((time) => Date.parse(time)) as [number, number, number];
+    expect(screen).toBeGreaterThanOrEqual(total);
+    expect(finished - screen).toBeGreaterThanOrEqual(60_000);
+    // The export has whole seconds.
+    expect(finished).toBeGreaterThanOrEqual(before - 1000);
+    expect(finished).toBeLessThanOrEqual(after);
+  });
+});
+
 test("a reload keeps the participant ID, opening the link again gives a new one (#164)", async ({ page }) => {
   await apiAccount(page.request);
   const s = settings();
@@ -203,6 +240,30 @@ test("a plain text message written before the rich text editor keeps its line br
   await page.goto(`${PARTICIPANT}/studies/${study.id}`);
   await expect(page.locator('[data-screen="menu"] .message')).toHaveJSProperty("innerHTML", "Line one<br>Line two");
 });
+
+for (const message of ["", "<p></p>"]) {
+  test(`without a welcome and end of study message ("${message}") both screens show the rest, without a gap (#349)`, async ({ page }) => {
+    await apiAccount(page.request);
+    const s = settings();
+    const empty = { ...s, introduction: { ...s.introduction, message }, thankYou: { ...s.thankYou, message }, practice: { ...s.practice, activated: false }, mapping1: null };
+    const study = (await (await page.request.post(`${API}/api/studies`, { data: { settings: empty } })).json()) as { id: string };
+    await page.goto(`${PARTICIPANT}/studies/${study.id}`);
+    const start = page.getByRole("button", { name: "Start" });
+    await expect(start).toBeVisible();
+    await expect(page.locator('[data-screen="menu"] .message')).toHaveCount(0);
+    const button = (await start.boundingBox())!;
+    expect(Math.abs(button.y + button.height / 2 - H / 2)).toBeLessThan(2);
+    await start.click();
+    await page.getByRole("button", { name: "Accept" }).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    await waitForCanvas(page, "barChartDrawing");
+    await click(page, layout("mapping1", 3).next);
+    await submit(page);
+    await expect(page.getByText("Thank you for completing the study! You can now close this tab.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Survey Link" })).toBeVisible();
+    await expect(page.locator('[data-screen="thankYouScreen"] .message')).toHaveCount(0);
+  });
+}
 
 test("an unknown study shows an error", async ({ page }) => {
   await page.goto(`${PARTICIPANT}/studies/00000000-0000-4000-8000-000000000000`);

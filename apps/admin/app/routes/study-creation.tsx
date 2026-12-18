@@ -9,18 +9,25 @@ import {
   DEFAULT_PATH_ERROR_MESSAGE,
   defaultMappingIcons,
   endIconName,
-  fixedIconPosition,
+  FIXED_ICON_HEIGHTS,
+  fixedIconHeight,
+  fixedIconSlotPosition,
   iconWithImage,
   mappingIconError,
   newBarChart,
   newIcon,
   newMapping,
   newStudy,
+  practiceArrows,
   practiceTaskError,
+  SAME_FIXED_IMAGE_MESSAGE,
+  sameFixedImage,
+  sameFixedName,
   sameIconMessage,
   studySettings,
   type BarChartDraft,
   type ButtonLabelKey,
+  type FixedIconSlot,
   type InstructionKind,
   type Mapping,
   type MediaEntry,
@@ -30,6 +37,7 @@ import {
   type PracticeTaskEntry,
   type StudyDraft,
 } from "@mtool/schemas";
+import { offeredArrowLabels } from "@mtool/mapping/geometry";
 import cancelIcon from "@material-symbols/svg-400/outlined/cancel.svg";
 import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
@@ -39,10 +47,10 @@ import { createContext, useContext, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Dropdown } from "../components/dropdown";
 import { FaqField, type FaqUpdate } from "../components/faq-field";
-import { Checkbox, Field, TextField } from "../components/fields";
+import { Checkbox, Field, HelpSize, TextField } from "../components/fields";
 import { Container, InfoBox, Section, Title } from "../components/layout";
 import { mediaItems } from "../components/media-folders";
-import { useMediaUpload } from "../components/media-upload-form";
+import { MediaUploadDialog } from "../components/media-upload-dialog";
 import { Modal } from "../components/modal";
 import { RichTextField } from "../components/rich-text-field";
 import { api, errorMessage, loadError } from "../lib/api";
@@ -90,16 +98,16 @@ type Update = (f: (d: StudyDraft) => StudyDraft) => void;
 // The media pickers show the researcher's folders as submenus.
 const Folders = createContext<MediaFolder[]>([]);
 
-function MediaSlot({ label, link, defaultLink, type, media, onChange }: { label: string; link: string; defaultLink: string; type: MediaType; media: MediaEntry[]; onChange: (link: string) => void }) {
+function MediaSlot({ label, help, link, defaultLink, defaultLabel = "Default", type, media, onChange }: { label: string; help?: string; link: string; defaultLink: string; defaultLabel?: string; type: MediaType; media: MediaEntry[]; onChange: (link: string) => void }) {
   const folders = useContext(Folders);
-  const current = link === defaultLink ? "Default" : (linkToName(link, media) ?? "Default");
+  const current = link === defaultLink ? defaultLabel : (linkToName(link, media) ?? defaultLabel);
   return (
-    <Field label={label}>
+    <Field label={label} help={help}>
       <Dropdown
         ariaLabel={label}
         label={current}
         items={[
-          { key: "default", label: "Default", onSelect: () => onChange(defaultLink) },
+          { key: "default", label: defaultLabel, onSelect: () => onChange(defaultLink) },
           ...mediaItems(
             media.filter((m) => m.type === type),
             folders,
@@ -118,6 +126,8 @@ const PLACE_ICONS_LABELS: Record<PlaceIcons, string> = { drag: "Drag and drop", 
 /** The choice of an instruction step (#31): its video slot, a rich text or nothing. */
 interface Instruction {
   label: string;
+  // What the instruction comes before, for its help text.
+  before: string;
   kind: InstructionKind;
   text: string;
   setKind: (kind: InstructionKind) => void;
@@ -128,7 +138,7 @@ interface Instruction {
 function InstructionField({ instruction: i, showWarning, children }: { instruction: Instruction; showWarning: boolean; children: React.ReactNode }) {
   return (
     <>
-      <Field label={i.label} help="Shown to participants before the screen: a video, a text, or nothing, so the step is skipped.">
+      <Field label={i.label} help={`What participants see before ${i.before}: a video, a text, or nothing (the step is then skipped).`}>
         <Dropdown
           ariaLabel={i.label}
           label={INSTRUCTION_LABELS[i.kind]}
@@ -137,6 +147,65 @@ function InstructionField({ instruction: i, showWarning, children }: { instructi
       </Field>
       {i.kind === "video" && children}
       {i.kind === "text" && <RichTextField label={`${i.label} text`} required showWarning={showWarning} value={i.text} onChange={i.setText} />}
+    </>
+  );
+}
+
+type FixedIcon = Mapping["fixedIcon"];
+
+/** The image, position and movability of the fixed icon start, center or end of a Mapping screen (#365). */
+function FixedIconFields({
+  n,
+  slot,
+  icon,
+  defaultImage,
+  help,
+  warning,
+  media,
+  onChange,
+}: {
+  n: 1 | 2;
+  slot: FixedIconSlot;
+  icon: FixedIcon;
+  defaultImage: { label: string; link: string };
+  help: string;
+  warning: boolean;
+  media: MediaEntry[];
+  onChange: (icon: FixedIcon) => void;
+}) {
+  const folders = useContext(Folders);
+  const images = media.filter((m) => m.type === "image");
+  const link = icon.image.link;
+  const label = link === "" ? "None" : link === defaultImage.link ? defaultImage.label : (linkToName(link, media) ?? "None");
+  const set = (patch: Partial<FixedIcon>) => onChange({ ...icon, ...patch });
+  const name = `Fixed icon ${slot}`;
+  return (
+    <>
+      <Field label={name} help={help} warning={warning}>
+        <Dropdown
+          ariaLabel={`${name} of Mapping Screen ${n}`}
+          label={label}
+          items={[
+            { key: "none", label: "None", onSelect: () => set({ image: { link: "" }, name: undefined }) },
+            { key: "default", label: defaultImage.label, onSelect: () => set({ image: { link: defaultImage.link }, name: undefined }) },
+            ...mediaItems(images, folders, (m) => set({ image: { link: m.link }, name: m.name })),
+          ]}
+        />
+      </Field>
+      {link !== "" && (
+        <>
+          <Field label={`${name} position`}>
+            <Dropdown
+              ariaLabel={`${name} position of Mapping Screen ${n}`}
+              label={fixedIconHeight(icon.position)}
+              items={FIXED_ICON_HEIGHTS.map((h) => ({ key: h, label: h, onSelect: () => set({ position: fixedIconSlotPosition(slot, h) }) }))}
+            />
+          </Field>
+          <Field label={`${name} movable`} help={`Select to let participants move the fixed icon ${slot}. They cannot remove it.`}>
+            <Checkbox label="Movable" ariaLabel={`${name} of Mapping Screen ${n} movable`} checked={icon.movable} onChange={(movable) => set({ movable })} />
+          </Field>
+        </>
+      )}
     </>
   );
 }
@@ -165,22 +234,18 @@ function MappingSection({
   const folders = useContext(Folders);
   const images = media.filter((m) => m.type === "image");
   const audios = media.filter((m) => m.type === "audio");
-  const fixedLink = mapping.fixedIcon.image.link;
-  const fixedLabel = fixedLink === "" ? "None" : fixedLink === DEFAULT_MEDIA.fixedIconImage ? "Y" : (linkToName(fixedLink, media) ?? "None");
-  const setFixed = (patch: Partial<Mapping["fixedIcon"]>) => onChange({ ...mapping, fixedIcon: { ...mapping.fixedIcon, ...patch } });
   const start = mapping.startIcon ?? { image: { link: "" }, position: "left-center" as const, movable: false };
-  const startLink = start.image.link;
-  const startLabel = startLink === "" ? "None" : startLink === DEFAULT_MEDIA.startIconImage ? "X" : (linkToName(startLink, media) ?? "None");
-  const setStart = (patch: Partial<Mapping["fixedIcon"]>) => onChange({ ...mapping, startIcon: { ...start, ...patch } });
-  const samePosition = startLink !== "" && fixedLink !== "" && start.position === mapping.fixedIcon.position;
-  const sameImage = startLink !== "" && startLink === fixedLink;
+  const center = mapping.centerIcon ?? { image: { link: "" }, position: "center" as const, movable: false };
+  const sameImage = sameFixedImage(mapping);
+  const sameName = sameFixedName(mapping);
   const fixedInIcons = iconWithImage(mapping, mapping.fixedIcon);
   const startInIcons = iconWithImage(mapping, mapping.startIcon);
+  const centerInIcons = iconWithImage(mapping, mapping.centerIcon);
   const setIcon = (i: number, icon: Mapping["icons"][number]) => onChange({ ...mapping, icons: mapping.icons.map((x, j) => (j === i ? icon : x)) });
   // Participants get one icon per name, so a second icon with the same name would hide the first.
   const setImage = (i: number, link: string, name: string) => {
-    // The fixed or start icon's own image is left to the warning of #272.
-    const endNamed = [mapping.fixedIcon, mapping.startIcon].some((e) => e?.image.link !== link && endIconName(e) === name);
+    // A fixed icon's own image is left to the warning of #272.
+    const endNamed = [mapping.fixedIcon, mapping.startIcon, mapping.centerIcon].some((e) => e?.image.link !== link && endIconName(e) === name);
     if (endNamed || mapping.icons.some((x, j) => j !== i && x.name === name)) return setError(`Mapping Screen ${n} already has an icon named "${name}". Please choose a different image.`);
     setIcon(i, { ...mapping.icons[i]!, image: { link }, name });
   };
@@ -209,80 +274,65 @@ function MappingSection({
       <Title className="text-xl">Mapping Screen {n}</Title>
       {children}
       <RichTextField
-        label="Task reminder"
-        help="Optional. Opens as a pop-up when the screen opens; participants can reopen it with a button."
+        label="Written task instruction"
+        help="Optional. Opens as a pop-up when the screen opens; participants can reopen it with the written task reminder button."
         value={mapping.reminder ?? ""}
         onChange={onReminder}
       />
       <FaqField screen={n} faq={mapping.faq ?? []} showWarning={showWarning} onChange={onFaq} />
-      <Field
-        label="Fixed icon?"
-        help={fixedInIcons ? sameIconMessage(n, fixedInIcons.name) : "Optional. An icon that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. With a start icon, it is the end point of the model."}
-        warning={!!fixedInIcons && showWarning}
-      >
-        <Dropdown
-          ariaLabel={`Fixed icon of Mapping Screen ${n}`}
-          label={fixedLabel}
-          items={[
-            { key: "none", label: "None", onSelect: () => setFixed({ image: { link: "" }, name: undefined }) },
-            { key: "y", label: "Y", onSelect: () => setFixed({ image: { link: DEFAULT_MEDIA.fixedIconImage }, name: undefined }) },
-            ...mediaItems(images, folders, (m) => setFixed({ image: { link: m.link }, name: m.name })),
-          ]}
-        />
-      </Field>
-      <Field label="Fixed icon position?">
-        <Dropdown
-          ariaLabel={`Fixed icon position of Mapping Screen ${n}`}
-          label={mapping.fixedIcon.position}
-          items={fixedIconPosition.options.map((p) => ({ key: p, label: p, onSelect: () => setFixed({ position: p }) }))}
-        />
-      </Field>
-      <Field label="Fixed icon movable?" help="Select to let participants move the fixed icon. They cannot remove it.">
-        <Checkbox
-          label="Movable"
-          ariaLabel={`Fixed icon of Mapping Screen ${n} movable`}
-          checked={mapping.fixedIcon.movable}
-          onChange={(movable) => setFixed({ movable })}
-        />
-      </Field>
-      <Field
-        label="Start icon?"
+      <FixedIconFields
+        n={n}
+        slot="start"
+        icon={start}
+        defaultImage={{ label: "X", link: DEFAULT_MEDIA.startIconImage }}
         help={
-          sameImage
-            ? "The start icon and the fixed icon can't have the same image."
+          sameImage === "startIcon"
+            ? SAME_FIXED_IMAGE_MESSAGE
             : startInIcons
               ? sameIconMessage(n, startInIcons.name)
-              : "Optional. The start point of the model; the fixed icon is then the end point. Participants see both marked as Start and End."
+              : sameName === "startIcon"
+                ? sameIconMessage(n, endIconName(start)!)
+                : "Optional. An icon at the left that is already on the canvas when the mental model mapping task starts, as the start point of the model. Participants connect their model to it and cannot remove it. With a fixed icon end, participants see both marked as Start and End."
         }
-        warning={(sameImage || !!startInIcons) && showWarning}
-      >
-        <Dropdown
-          ariaLabel={`Start icon of Mapping Screen ${n}`}
-          label={startLabel}
-          items={[
-            { key: "none", label: "None", onSelect: () => setStart({ image: { link: "" }, name: undefined }) },
-            { key: "x", label: "X", onSelect: () => setStart({ image: { link: DEFAULT_MEDIA.startIconImage }, name: undefined }) },
-            ...mediaItems(images, folders, (m) => setStart({ image: { link: m.link }, name: m.name })),
-          ]}
-        />
-      </Field>
-      {startLink !== "" && (
-        <>
-          <Field label="Start icon position?" help={samePosition ? "The start icon and the fixed icon can't have the same position." : undefined} warning={samePosition && showWarning}>
-            <Dropdown
-              ariaLabel={`Start icon position of Mapping Screen ${n}`}
-              label={start.position}
-              items={fixedIconPosition.options.map((p) => ({ key: p, label: p, onSelect: () => setStart({ position: p }) }))}
-            />
-          </Field>
-          <Field label="Start icon movable?" help="Select to let participants move the start icon. They cannot remove it.">
-            <Checkbox label="Movable" ariaLabel={`Start icon of Mapping Screen ${n} movable`} checked={start.movable} onChange={(movable) => setStart({ movable })} />
-          </Field>
-        </>
-      )}
+        warning={(sameImage === "startIcon" || sameName === "startIcon" || !!startInIcons) && showWarning}
+        media={media}
+        onChange={(startIcon) => onChange({ ...mapping, startIcon })}
+      />
+      <FixedIconFields
+        n={n}
+        slot="center"
+        icon={center}
+        defaultImage={{ label: "Y", link: DEFAULT_MEDIA.fixedIconImage }}
+        help={
+          sameImage === "centerIcon"
+            ? SAME_FIXED_IMAGE_MESSAGE
+            : centerInIcons
+              ? sameIconMessage(n, centerInIcons.name)
+              : sameName === "centerIcon"
+                ? sameIconMessage(n, endIconName(center)!)
+                : "Optional. An icon in the middle that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. It is neither the start nor the end point of the model."
+        }
+        warning={(sameImage === "centerIcon" || sameName === "centerIcon" || !!centerInIcons) && showWarning}
+        media={media}
+        onChange={(centerIcon) => onChange({ ...mapping, centerIcon })}
+      />
+      <FixedIconFields
+        n={n}
+        slot="end"
+        icon={mapping.fixedIcon}
+        defaultImage={{ label: "Y", link: DEFAULT_MEDIA.fixedIconImage }}
+        help={
+          fixedInIcons
+            ? sameIconMessage(n, fixedInIcons.name)
+            : "Optional. An icon at the right that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. With a fixed icon start, it is the end point of the model."
+        }
+        warning={!!fixedInIcons && showWarning}
+        media={media}
+        onChange={(fixedIcon) => onChange({ ...mapping, fixedIcon })}
+      />
       <Field
-        label="Arrow direction?"
-        help="Select to refuse arrows that point to the start icon or away from the fixed icon, with the message set for the study. With both icons, participants can only continue once arrows lead from the start icon to the fixed icon. When not selected, arrows can point to and from the start and fixed icons in both directions, so feedback loops are possible."
+        label="Arrow direction"
+        help="Select this to require participants to link concepts in one direction, from the fixed icon start to the fixed icon end. Arrows that point to the fixed icon start or away from the fixed icon end are then blocked. Participants see the Wrong direction message (see Mapping screen settings) and can only continue once all arrows lead from the fixed icon start to the fixed icon end. If this is not selected, arrows can point both ways at the fixed icon start and end."
       >
         <Checkbox
           label="Check the direction of arrows"
@@ -291,7 +341,7 @@ function MappingSection({
           onChange={(directionCheck) => onChange({ ...mapping, directionCheck })}
         />
       </Field>
-      <Field label="Randomize icons?" help="Select to shuffle the icon order for each session.">
+      <Field label="Randomize icons" help="Select to shuffle the icon order for each participant.">
         <Checkbox
           label="Randomize"
           ariaLabel={`Randomize icons of Mapping Screen ${n}`}
@@ -307,7 +357,7 @@ function MappingSection({
             onChange={(on) => setSelected(on ? new Set(mapping.icons.keys()) : new Set())}
           />
         </div>
-        <Label className="col-span-1 font-bold text-heading">Use?</Label>
+        <Label className="col-span-1 font-bold text-heading">Use</Label>
         <Label className="col-span-3 font-bold text-heading">Image file</Label>
         <Label className="col-span-3 font-bold text-heading">Audio explanation (optional)</Label>
         <Label className="col-span-3 font-bold text-heading">Label on hover (optional)</Label>
@@ -400,19 +450,23 @@ function MappingSection({
 }
 
 // The hover labels the researcher can set (#300), by group, named after the button they belong to.
-const BUTTON_LABEL_GROUPS: { title: string; fields: [ButtonLabelKey, string][] }[] = [
+// A field's optional third element is the sign shown behind its label (#363).
+type ButtonLabelField = [ButtonLabelKey, string, string?];
+const BUTTON_LABEL_GROUPS: { title: string; arrows?: boolean; mirrored?: boolean; fields: ButtonLabelField[] }[] = [
   {
     title: "Icons at the top of the right panel",
     fields: [
       ["replay", "Replay icon"],
-      ["reminder", "Task reminder icon"],
+      ["reminder", "Written task instruction icon"],
       ["question", "Question icon"],
+      ["faq", "FAQ icon"],
       ["sound", "Sound icon"],
       ["bin", "Bin icon"],
     ],
   },
   {
     title: "Neutral arrows",
+    arrows: true,
     fields: [
       ["arrow", "Neutral arrow"],
       ["strongInfluence", "Neutral arrow, strength 3"],
@@ -422,39 +476,94 @@ const BUTTON_LABEL_GROUPS: { title: string; fields: [ButtonLabelKey, string][] }
   },
   {
     title: "Positive and negative arrows",
+    arrows: true,
+    // In rows of two: the positive arrow on the left, the negative arrow of the same strength on the right (#363).
+    mirrored: true,
     fields: [
-      ["positiveArrow", "Positive arrow"],
-      ["positiveArrow3", "Positive arrow, strength 3"],
-      ["positiveArrow2", "Positive arrow, strength 2"],
-      ["positiveArrow1", "Positive arrow, strength 1"],
-      ["negativeArrow", "Negative arrow"],
-      ["negativeArrow3", "Negative arrow, strength 3"],
-      ["negativeArrow2", "Negative arrow, strength 2"],
-      ["negativeArrow1", "Negative arrow, strength 1"],
+      ["positiveArrow", "Positive arrow", "+"],
+      ["negativeArrow", "Negative arrow", "-"],
+      ["positiveArrow3", "Positive arrow, strength 3", "+++"],
+      ["negativeArrow3", "Negative arrow, strength 3", "---"],
+      ["positiveArrow2", "Positive arrow, strength 2", "++"],
+      ["negativeArrow2", "Negative arrow, strength 2", "--"],
+      ["positiveArrow1", "Positive arrow, strength 1", "+"],
+      ["negativeArrow1", "Negative arrow, strength 1", "-"],
     ],
   },
-  { title: "Double-headed arrow", fields: [["doubleHeadedArrow", "Double-headed arrow"]] },
+  { title: "Double-headed arrow", arrows: true, fields: [["doubleHeadedArrow", "Double-headed arrow"]] },
 ];
 
-function ButtonLabelsField({ labels, onChange }: { labels: Partial<Record<ButtonLabelKey, string>>; onChange: (key: ButtonLabelKey, text: string) => void }) {
+/** The labels of the arrow buttons participants can get (#350), or null when the study's own Practice task, and so its arrows, could not be loaded. */
+function arrowLabelsOf(draft: StudyDraft, practiceTasks: PracticeTaskEntry[]): Set<ButtonLabelKey> | null {
+  const flags = (s: ReturnType<typeof practiceArrows>) => ({
+    usePositiveArrows: s.positiveArrows,
+    useNegativeArrows: s.negativeArrows,
+    useDoubleHeadedArrows: s.doubleHeadedArrows,
+    useWeightedArrows: s.weightedArrows,
+  });
+  const { activated, taskId } = draft.practice;
+  if (!activated || !taskId) return offeredArrowLabels(flags(draft), activated ? "default" : null);
+  const task = practiceTasks.find((t) => t.id === taskId)?.task;
+  return task ? offeredArrowLabels(flags(draft), flags(practiceArrows(draft, task))) : null;
+}
+
+function ButtonLabelsField({
+  labels,
+  arrowLabels,
+  onChange,
+}: {
+  labels: Partial<Record<ButtonLabelKey, string>>;
+  arrowLabels: Set<ButtonLabelKey> | null;
+  onChange: (key: ButtonLabelKey, text: string) => void;
+}) {
   const id = useId();
+  const groups = BUTTON_LABEL_GROUPS.map((g) => {
+    const shown = ([key]: ButtonLabelField) => !g.arrows || !arrowLabels || arrowLabels.has(key);
+    if (!g.mirrored) return { ...g, fields: g.fields.filter(shown) };
+    // A row stays while one of its arrows is shown, with an empty cell for the other so the columns stay positive and negative.
+    const rows = g.fields.flatMap((f, i) => (i % 2 ? [] : [[f, g.fields[i + 1]!]]));
+    return { ...g, fields: rows.filter((row) => row.some(shown)).flatMap((row) => row.map((f) => (shown(f) ? f : null))) };
+  }).filter((g) => g.fields.some(Boolean));
   return (
     <Field
       label="Hover labels"
-      help="The labels participants see when they hover over the icons at the top of the right panel and over the arrow buttons, on the Practice task and the Mapping screens. An arrow without a strength is used when weighted arrows are off; the default Practice task uses the neutral arrows with a strength. Leave a field empty for the default text, shown in grey."
+      help="The labels participants see when they hover over the icons at the top of the right panel and over the arrow buttons, on the Practice task and the Mapping screens. Only the arrows participants can get are listed: those chosen above and, unless it is skipped, those of the Practice task. The default Practice task always uses the neutral arrows with a strength. A label is kept when its arrow is no longer listed. Leave a field empty for the default text, shown in grey."
     >
-      {BUTTON_LABEL_GROUPS.map((g) => (
+      {groups.map((g) => (
         <div key={g.title} className="mb-3">
           <p className="mb-1 text-sm font-bold">{g.title}</p>
           <div className="grid gap-x-4 gap-y-2 md:grid-cols-2">
-            {g.fields.map(([key, label]) => (
-              <div key={key}>
-                <Label htmlFor={`${id}-${key}`} className="mb-1 block text-sm font-normal">
-                  {label}
-                </Label>
-                <Input id={`${id}-${key}`} type="text" placeholder={BUTTON_LABELS[key]} maxLength={100} value={labels[key] ?? ""} onChange={(e) => onChange(key, e.target.value)} />
-              </div>
-            ))}
+            {g.fields.map((field, i) => {
+              if (!field) return <div key={i} />;
+              const [key, label, sign] = field;
+              return (
+                <div key={key}>
+                  {label !== g.title &&
+                    (sign ? (
+                      // The sign stays out of the field's name, which already says the strength.
+                      <div className="mb-1 text-sm">
+                        <Label htmlFor={`${id}-${key}`} className="inline font-normal">
+                          {label}
+                        </Label>
+                        <span aria-hidden="true"> ({sign})</span>
+                      </div>
+                    ) : (
+                      <Label htmlFor={`${id}-${key}`} className="mb-1 block text-sm font-normal">
+                        {label}
+                      </Label>
+                    ))}
+                  <Input
+                    id={`${id}-${key}`}
+                    type="text"
+                    aria-label={label === g.title ? label : undefined}
+                    placeholder={BUTTON_LABELS[key]}
+                    maxLength={100}
+                    value={labels[key] ?? ""}
+                    onChange={(e) => onChange(key, e.target.value)}
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       ))}
@@ -544,46 +653,6 @@ function BarChartSection({
   );
 }
 
-function UploadDialog({ onUploaded, onClose }: { onUploaded: (entry: MediaEntry) => void; onClose: () => void }) {
-  const { fields, upload, busy, canUpload } = useMediaUpload({ folders: useContext(Folders) });
-  const [error, setUploadError] = useState<string | null>(null);
-  // An upload cannot be aborted, so a dismissed dialog's result would close a newer one.
-  const close = () => !busy && onClose();
-
-  async function submit() {
-    setUploadError(null);
-    const result = await upload();
-    if (!result) return;
-    if ("error" in result) return setUploadError(result.error);
-    onUploaded(result.entry);
-  }
-
-  return (
-    <Modal
-      title="New Media"
-      onClose={close}
-      footer={
-        <>
-          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="button" disabled={!canUpload} onClick={() => void submit()}>
-            Upload media
-          </Button>
-        </>
-      }
-    >
-      {/* The notification bar of the page is hidden behind the dialog. */}
-      {error && (
-        <div className="mb-4 rounded-md bg-destructive px-6 py-5 text-white" role="alert">
-          {error}
-        </div>
-      )}
-      {fields}
-    </Modal>
-  );
-}
-
 export default function StudyCreation({ loaderData }: Route.ComponentProps) {
   const { id, practiceTasks } = loaderData;
   const [media, setMedia] = useState<MediaEntry[]>(loaderData.media);
@@ -625,7 +694,7 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
     if (!parsed.success) {
       setShowWarning(true);
       setScrollToWarning((s) => ({ n: s.n + 1 }));
-      const named = parsed.error.issues.find((i) => i.path.join(".").endsWith("startIcon.position") || i.path.at(-1) === "faq");
+      const named = parsed.error.issues.find((i) => i.message === SAME_FIXED_IMAGE_MESSAGE || i.path.at(-1) === "faq");
       if (named) return setError(named.message);
       return setError(id ? "Error: Could not update study." : "Error: Could not create study. Make sure fields are correctly set.");
     }
@@ -672,6 +741,7 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
     set: (link) => update((d) => ({ ...d, introduction: { ...d.introduction, video: { link } } })),
     instruction: {
       label: "Instruction before the practice task",
+      before: "the Practice task",
       kind: draft.introduction.instruction ?? "video",
       text: draft.introduction.instructionText ?? "",
       setKind: (instruction) => update((d) => ({ ...d, introduction: { ...d.introduction, instruction } })),
@@ -708,6 +778,7 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
         ? {
             instruction: {
               label: `Instruction before Mapping screen ${n}`,
+              before: "this mapping screen",
               kind: m.instruction ?? "video",
               text: m.instructionText ?? "",
               setKind: (instruction) => setMapping({ instruction }),
@@ -725,265 +796,284 @@ export default function StudyCreation({ loaderData }: Route.ComponentProps) {
     set: (link) => update((d) => ({ ...d, thankYou: { ...d.thankYou, audio: { link } } })),
   };
 
+  // At the top and at the bottom of the page, so a change near the top is saved without scrolling down (#370).
+  const saveButton = (
+    <Button type="button" onClick={() => void save()}>
+      {id ? "Update study" : "Create study"}
+    </Button>
+  );
+
   return (
     <Folders.Provider value={loaderData.folders}>
-      <Section>
-        <Container>
-          <Section className="px-0">
-            <Title className="mb-0">{id ? loaderData.draft.topic : "Study creation"}</Title>
-          </Section>
-          <InfoBox>You can create new studies here. Media you upload here can be selected right away and also appear in Media overview.</InfoBox>
-          <div className="my-6 flex justify-center">
-            <Button type="button" onClick={() => setUploading(true)}>
-              Upload media
-            </Button>
-          </div>
-          <article className={panel} aria-label="Study details">
-            <Title className="text-xl">Study details</Title>
-            <TextField label="Name" required showWarning={showWarning} value={draft.topic} onChange={(topic) => set({ topic })} />
-            <TextField label="Description" multiline help="Only visible to you." value={draft.description} onChange={(description) => set({ description })} />
-          </article>
-          <article className={panel} aria-label="Start of the study">
-            <Title className="text-xl">Start of the study</Title>
-            <RichTextField
-              label="Welcome message"
-              required
-              showWarning={showWarning}
-              value={draft.introduction.message}
-              onChange={(message) => update((d) => ({ ...d, introduction: { ...d.introduction, message } }))}
-            />
-            {renderSlot(welcomeAudio)}
-            <RichTextField label="Consent Text" value={draft.consentText} onChange={(consentText) => set({ consentText })} />
-            <TextField
-              label="Link to external consent page"
-              placeholder="https://"
-              help="Optional. Start the link with https://, for example https://www.example.org. Without it, https:// is added when the study is saved."
-              value={draft.consentLink}
-              onChange={(consentLink) => set({ consentLink })}
-            />
-          </article>
-          <article className={panel} aria-label="Map settings">
-            <Title className="text-xl">Map settings</Title>
-            <Field label="Screens" help="At least one required." warning={showWarning && !hasMapping && !draft.barChart}>
-              <Checkbox label="Mapping screen 1" checked={!!draft.mapping1} onChange={(on) => set({ mapping1: on ? newMapping() : null })} />
-              <Checkbox label="Mapping screen 2" checked={!!draft.mapping2} onChange={(on) => set({ mapping2: on ? newMapping() : null })} />
-              <Checkbox label="Bar chart screen" checked={!!draft.barChart} onChange={(on) => set({ barChart: on ? newBarChart() : null })} />
-            </Field>
-            {hasMapping && (
-              <Field label="Arrows" help="At least one required.">
-                {/* As in the reference version, "neutral" and "positive and negative" exclude each other. */}
-                <Checkbox label="neutral" checked={!signed} onChange={() => set({ positiveArrows: true, negativeArrows: false })} />
-                <Checkbox label="positive and negative" checked={signed} onChange={(on) => set({ positiveArrows: true, negativeArrows: on })} />
-                <Checkbox label="double-headed" checked={draft.doubleHeadedArrows} onChange={(doubleHeadedArrows) => set({ doubleHeadedArrows })} />
-              </Field>
-            )}
-            {hasMapping && (
-              <Field
-                label="Arrow strength"
-                help="Select to let participants choose an arrow strength of 1, 2 or 3. Otherwise every arrow has strength 1, or -1 for a negative arrow."
-              >
-                <Checkbox label="weighted arrows" checked={draft.weightedArrows} onChange={(weightedArrows) => set({ weightedArrows })} />
-              </Field>
-            )}
-            {hasMapping && (
-              <Field
-                label="Placing icons"
-                help="How participants put icons from the left panel onto the Mapping screens and the Practice task: by dragging them, or by clicking an icon and then a spot. They can always move icons on the canvas by dragging."
-              >
-                <Dropdown
-                  ariaLabel="Placing icons"
-                  label={PLACE_ICONS_LABELS[draft.placeIcons ?? "drag"]}
-                  items={(Object.keys(PLACE_ICONS_LABELS) as PlaceIcons[]).map((placeIcons) => ({ key: placeIcons, label: PLACE_ICONS_LABELS[placeIcons], onSelect: () => set({ placeIcons }) }))}
-                />
-              </Field>
-            )}
-            {hasMapping && (
-              <Field label="Custom concepts" help="Select to let participants create and name their own concepts on the Mapping screens, besides the icons.">
-                <Checkbox label="Allow participants to create custom concepts" checked={!!draft.customIcons} onChange={(customIcons) => set({ customIcons })} />
-              </Field>
-            )}
-            {hasMapping && (
-              <Field
-                label="Zoom"
-                help="Select to let participants zoom the Mapping screens with the mouse wheel. They can always zoom with the zoom buttons and with a pinch on a touchpad or tablet."
-              >
-                <Checkbox label="Zoom with the mouse wheel" checked={draft.wheelZoom !== false} onChange={(wheelZoom) => set({ wheelZoom })} />
-              </Field>
-            )}
-            <Field
-              label="Instruction audio"
-              help="Select to play the audio of each screen automatically when it opens. Otherwise participants hear it only after they turn the sound on. Participants can always turn it on or off."
-            >
-              <Checkbox label="Play instruction audio automatically" checked={!!draft.instructionAudio} onChange={(instructionAudio) => set({ instructionAudio })} />
-            </Field>
-            {/* Study-wide settings for every Mapping screen, so here rather than in each Mapping Screen box. */}
-            {hasMapping && (
-              <>
-                <TextField
-                  label="Wrong direction message"
-                  placeholder={DEFAULT_DIRECTION_ERROR_MESSAGE}
-                  help={'Optional. Only used on Mapping screens with "Arrow direction?" on. Shown when a participant draws an arrow to the start icon or away from the fixed icon. Leave empty for the default text.'}
-                  value={draft.directionErrorMessage ?? ""}
-                  onChange={(directionErrorMessage) => set({ directionErrorMessage })}
-                />
-                <TextField
-                  label="Missing path message"
-                  placeholder={DEFAULT_PATH_ERROR_MESSAGE}
-                  help={'Optional. Only used on Mapping screens with "Arrow direction?" on. Shown when a participant continues before arrows lead from the start icon to the fixed icon. Leave empty for the default text.'}
-                  value={draft.pathErrorMessage ?? ""}
-                  onChange={(pathErrorMessage) => set({ pathErrorMessage })}
-                />
-                <ButtonLabelsField labels={draft.buttonLabels ?? {}} onChange={(key, text) => update((d) => ({ ...d, buttonLabels: { ...d.buttonLabels, [key]: text } }))} />
-              </>
-            )}
-          </article>
-          <article className={panel} aria-label="Practice task">
-            <Title className="text-xl">Practice task</Title>
-            <Field label="Skip practice" help="Select to skip the practice stage.">
-              <Checkbox label="Skip it" checked={!draft.practice.activated} onChange={(skip) => update((d) => ({ ...d, practice: { ...d.practice, activated: !skip } }))} />
-            </Field>
-            {hasMapping && draft.practice.activated && (
-              <>
-                <Field
-                  label="Practice task"
-                  help={
-                    <>
-                      The default practice task, or one of your own with your icons and solution. <Link to="/practice/overview">Manage your practice tasks</Link>.
-                    </>
-                  }
-                >
-                  <Dropdown
-                    ariaLabel="Practice task"
-                    label={practiceTasks.find((t) => t.id === draft.practice.taskId)?.name ?? "Default"}
-                    items={[
-                      { key: "default", label: "Default", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, taskId: undefined } })) },
-                      ...practiceTasks.map((t) => ({
-                        key: t.id,
-                        label: t.name,
-                        onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, taskId: t.id } })),
-                      })),
-                    ]}
-                  />
-                </Field>
-                {renderSlot(introductionVideo)}
-                {renderSlot(practiceAudio)}
-                <Field label="Practice wrong answer" help="What participants get when their practice answer is wrong.">
-                  <Dropdown
-                    ariaLabel="Practice wrong answer"
-                    label={draft.practice.failFeedback === "audio" ? "Play fail audio" : "Show warning text"}
-                    items={[
-                      { key: "audio", label: "Play fail audio", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "audio" } })) },
-                      { key: "text", label: "Show warning text", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "text" } })) },
-                    ]}
-                  />
-                </Field>
-                {draft.practice.failFeedback === "audio" && renderSlot(practiceFailAudio)}
-                {draft.practice.failFeedback === "text" && (
-                  <TextField
-                    label="Practice warning text"
-                    required
-                    multiline
-                    showWarning={showWarning}
-                    value={draft.practice.failText}
-                    onChange={(failText) => update((d) => ({ ...d, practice: { ...d.practice, failText } }))}
-                  />
-                )}
-                <TextField
-                  label="Practice help text"
-                  multiline
-                  help="Optional. Participants can open it with a Help button on the practice task."
-                  value={draft.practice.helpText ?? ""}
-                  onChange={(helpText) => update((d) => ({ ...d, practice: { ...d.practice, helpText } }))}
-                />
-              </>
-            )}
-          </article>
-          {draft.mapping1 && (
-            <MappingSection
-              n={1}
-              mapping={draft.mapping1}
-              media={media}
-              showWarning={showWarning}
-              onChange={(mapping1) => set({ mapping1 })}
-              onReminder={(reminder) => update((d) => (d.mapping1 ? { ...d, mapping1: { ...d.mapping1, reminder } } : d))}
-              onFaq={(f) => update((d) => (d.mapping1 ? { ...d, mapping1: { ...d.mapping1, faq: f(d.mapping1.faq ?? []) } } : d))}
-            >
-              {renderSlot(mappingSlot(1, draft.mapping1, "video", "Icon explanation video"))}
-              {renderSlot(mappingSlot(1, draft.mapping1, "audio", "Mapping screen 1 audio"))}
-            </MappingSection>
-          )}
-          {draft.mapping2 && (
-            <MappingSection
-              n={2}
-              mapping={draft.mapping2}
-              media={media}
-              showWarning={showWarning}
-              onChange={(mapping2) => set({ mapping2 })}
-              onReminder={(reminder) => update((d) => (d.mapping2 ? { ...d, mapping2: { ...d.mapping2, reminder } } : d))}
-              onFaq={(f) => update((d) => (d.mapping2 ? { ...d, mapping2: { ...d.mapping2, faq: f(d.mapping2.faq ?? []) } } : d))}
-            >
-              {renderSlot(mappingSlot(2, draft.mapping2, "video", "Second icon explanation video"))}
-              {renderSlot(mappingSlot(2, draft.mapping2, "audio", "Mapping screen 2 audio"))}
-            </MappingSection>
-          )}
-          {draft.barChart && (
-            <BarChartSection barChart={draft.barChart} media={media} showWarning={showWarning} onChange={(barChart) => set({ barChart })}>
-              <MediaSlot
-                label="Bar chart tutorial video"
-                link={draft.barChart.video.link}
-                defaultLink={DEFAULT_MEDIA.barChartVideo}
-                type="video"
-                media={media}
-                onChange={(link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, video: { link } } } : d))}
+      <HelpSize.Provider value="text-sm">
+        <Section>
+          <Container>
+            <Section className="flex items-center justify-between gap-3 px-0">
+              <Title className="mb-0 min-w-0 wrap-anywhere">{id ? loaderData.draft.topic : "Study creation"}</Title>
+              {saveButton}
+            </Section>
+            <InfoBox>You can create new studies here. Media you upload here can be selected right away and also appear in Media overview.</InfoBox>
+            <div className="my-6 flex justify-center">
+              <Button type="button" onClick={() => setUploading(true)}>
+                Upload media
+              </Button>
+            </div>
+            <article className={panel} aria-label="Study details">
+              <Title className="text-xl">Study details</Title>
+              <TextField label="Name" required showWarning={showWarning} value={draft.topic} onChange={(topic) => set({ topic })} />
+              <TextField label="Description" multiline help="Only visible to you." value={draft.description} onChange={(description) => set({ description })} />
+            </article>
+            <article className={panel} aria-label="Start of the study">
+              <Title className="text-xl">Start of the study</Title>
+              <RichTextField
+                label="Welcome message"
+                value={draft.introduction.message}
+                onChange={(message) => update((d) => ({ ...d, introduction: { ...d.introduction, message } }))}
               />
+              {renderSlot(welcomeAudio)}
+              <RichTextField label="Consent Text" value={draft.consentText} onChange={(consentText) => set({ consentText })} />
               <MediaSlot
-                label="Bar chart screen audio"
-                link={draft.barChart.audio.link}
-                defaultLink={DEFAULT_MEDIA.barChartAudio}
+                label="Consent audio"
+                help="Optional. Plays on the consent page, which participants only see when there is a consent text or a link to an external consent page."
+                link={draft.consentAudio?.link ?? ""}
+                defaultLink=""
+                defaultLabel="None"
                 type="audio"
                 media={media}
-                onChange={(link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, audio: { link } } } : d))}
+                onChange={(link) => set({ consentAudio: link ? { link } : undefined })}
               />
-            </BarChartSection>
+              <TextField
+                label="Link to external consent page"
+                placeholder="https://"
+                help="Optional. Start the link with https://, for example https://www.example.org. Without it, https:// is added when the study is saved."
+                value={draft.consentLink}
+                onChange={(consentLink) => set({ consentLink })}
+              />
+            </article>
+            <article className={panel} aria-label="Mapping screen settings">
+              <Title className="text-xl">Mapping screen settings</Title>
+              <Field label="Screens" help="At least one required." warning={showWarning && !hasMapping && !draft.barChart}>
+                <Checkbox label="Mapping screen 1" checked={!!draft.mapping1} onChange={(on) => set({ mapping1: on ? newMapping() : null })} />
+                <Checkbox label="Mapping screen 2" checked={!!draft.mapping2} onChange={(on) => set({ mapping2: on ? newMapping() : null })} />
+                <Checkbox label="Bar chart screen" checked={!!draft.barChart} onChange={(on) => set({ barChart: on ? newBarChart() : null })} />
+              </Field>
+              {hasMapping && (
+                <Field label="Arrows" help="At least one required.">
+                  {/* As in the reference version, "neutral" and "positive and negative" exclude each other. */}
+                  <Checkbox label="neutral" checked={!signed} onChange={() => set({ positiveArrows: true, negativeArrows: false })} />
+                  <Checkbox label="positive and negative" checked={signed} onChange={(on) => set({ positiveArrows: true, negativeArrows: on })} />
+                  <Checkbox label="double-headed" checked={draft.doubleHeadedArrows} onChange={(doubleHeadedArrows) => set({ doubleHeadedArrows })} />
+                </Field>
+              )}
+              {hasMapping && (
+                <Field
+                  label="Arrow strength"
+                  help="Select to let participants choose an arrow strength of 1, 2 or 3. Otherwise every arrow has strength 1, or -1 for a negative arrow."
+                >
+                  <Checkbox label="weighted arrows" checked={draft.weightedArrows} onChange={(weightedArrows) => set({ weightedArrows })} />
+                </Field>
+              )}
+              {hasMapping && (
+                <Field
+                  label="Placing icons"
+                  help="How participants put icons from the left panel onto the Mapping screens and the Practice task: by dragging them, or by clicking an icon and then a spot on the canvas. They put icons back in the left panel the same way. They can always move icons on the canvas by dragging."
+                >
+                  <Dropdown
+                    ariaLabel="Placing icons"
+                    label={PLACE_ICONS_LABELS[draft.placeIcons ?? "drag"]}
+                    items={(Object.keys(PLACE_ICONS_LABELS) as PlaceIcons[]).map((placeIcons) => ({ key: placeIcons, label: PLACE_ICONS_LABELS[placeIcons], onSelect: () => set({ placeIcons }) }))}
+                  />
+                </Field>
+              )}
+              {hasMapping && (
+                <Field label="Custom concepts" help="Select to let participants create and name their own concepts on the Mapping screens, in addition to the icons you set under 'Mapping Screen 1'.">
+                  <Checkbox label="Allow participants to create custom concepts" checked={!!draft.customIcons} onChange={(customIcons) => set({ customIcons })} />
+                </Field>
+              )}
+              {hasMapping && (
+                <Field
+                  label="Zoom"
+                  help="Select to let participants zoom the Mapping screens with the mouse wheel. They can always zoom with the zoom buttons and with a pinch on a touchpad or tablet."
+                >
+                  <Checkbox label="Zoom with the mouse wheel" checked={draft.wheelZoom !== false} onChange={(wheelZoom) => set({ wheelZoom })} />
+                </Field>
+              )}
+              <Field
+                label="Instruction audio"
+                help="Select to play each screen's audio automatically when it opens. Otherwise it plays only once participants turn the sound on. Participants can turn the sound on or off at any time."
+              >
+                <Checkbox label="Play instruction audio automatically" checked={!!draft.instructionAudio} onChange={(instructionAudio) => set({ instructionAudio })} />
+              </Field>
+              {/* Study-wide settings for every Mapping screen, so here rather than in each Mapping Screen box. */}
+              {hasMapping && (
+                <>
+                  <TextField
+                    label="Wrong direction message"
+                    placeholder={DEFAULT_DIRECTION_ERROR_MESSAGE}
+                    help="Optional. Only used on Mapping screens where 'Arrow direction' is selected. Shown when a participant draws an arrow to the fixed icon start or away from the fixed icon end. Leave empty for the default text."
+                    value={draft.directionErrorMessage ?? ""}
+                    onChange={(directionErrorMessage) => set({ directionErrorMessage })}
+                  />
+                  <TextField
+                    label="Missing path message"
+                    placeholder={DEFAULT_PATH_ERROR_MESSAGE}
+                    help="Optional. Only used on Mapping screens where 'Arrow direction' is selected. Shown when a participant continues before arrows lead from the fixed icon start to the fixed icon end. Leave empty for the default text."
+                    value={draft.pathErrorMessage ?? ""}
+                    onChange={(pathErrorMessage) => set({ pathErrorMessage })}
+                  />
+                  <ButtonLabelsField
+                    labels={draft.buttonLabels ?? {}}
+                    arrowLabels={arrowLabelsOf(draft, practiceTasks)}
+                    onChange={(key, text) => update((d) => ({ ...d, buttonLabels: { ...d.buttonLabels, [key]: text } }))}
+                  />
+                </>
+              )}
+            </article>
+            <article className={panel} aria-label="Practice task">
+              <Title className="text-xl">Practice task</Title>
+              <Field label="Skip practice" help="Select to skip the Practice task.">
+                <Checkbox label="Skip it" checked={!draft.practice.activated} onChange={(skip) => update((d) => ({ ...d, practice: { ...d.practice, activated: !skip } }))} />
+              </Field>
+              {hasMapping && draft.practice.activated && (
+                <>
+                  <Field
+                    label="Practice task"
+                    help={
+                      <>
+                        The default practice task, or one of your own with your icons and solution. <Link to="/practice/overview">Manage your practice tasks</Link>.
+                      </>
+                    }
+                  >
+                    <Dropdown
+                      ariaLabel="Practice task"
+                      label={practiceTasks.find((t) => t.id === draft.practice.taskId)?.name ?? "Default"}
+                      items={[
+                        { key: "default", label: "Default", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, taskId: undefined } })) },
+                        ...practiceTasks.map((t) => ({
+                          key: t.id,
+                          label: t.name,
+                          onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, taskId: t.id } })),
+                        })),
+                      ]}
+                    />
+                  </Field>
+                  {renderSlot(introductionVideo)}
+                  {renderSlot(practiceAudio)}
+                  <Field label="Practice wrong answer" help="What the participants hear when their practice answer is wrong.">
+                    <Dropdown
+                      ariaLabel="Practice wrong answer"
+                      label={draft.practice.failFeedback === "audio" ? "Play fail audio" : "Show warning text"}
+                      items={[
+                        { key: "audio", label: "Play fail audio", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "audio" } })) },
+                        { key: "text", label: "Show warning text", onSelect: () => update((d) => ({ ...d, practice: { ...d.practice, failFeedback: "text" } })) },
+                      ]}
+                    />
+                  </Field>
+                  {draft.practice.failFeedback === "audio" && renderSlot(practiceFailAudio)}
+                  {draft.practice.failFeedback === "text" && (
+                    <TextField
+                      label="Practice warning text"
+                      required
+                      multiline
+                      showWarning={showWarning}
+                      value={draft.practice.failText}
+                      onChange={(failText) => update((d) => ({ ...d, practice: { ...d.practice, failText } }))}
+                    />
+                  )}
+                  <TextField
+                    label="Written task instruction"
+                    multiline
+                    help="Optional. Participants can open it with the Written task instruction icon on the practice task."
+                    value={draft.practice.helpText ?? ""}
+                    onChange={(helpText) => update((d) => ({ ...d, practice: { ...d.practice, helpText } }))}
+                  />
+                </>
+              )}
+            </article>
+            {draft.mapping1 && (
+              <MappingSection
+                n={1}
+                mapping={draft.mapping1}
+                media={media}
+                showWarning={showWarning}
+                onChange={(mapping1) => set({ mapping1 })}
+                onReminder={(reminder) => update((d) => (d.mapping1 ? { ...d, mapping1: { ...d.mapping1, reminder } } : d))}
+                onFaq={(f) => update((d) => (d.mapping1 ? { ...d, mapping1: { ...d.mapping1, faq: f(d.mapping1.faq ?? []) } } : d))}
+              >
+                {renderSlot(mappingSlot(1, draft.mapping1, "video", "Icon explanation video"))}
+                {renderSlot(mappingSlot(1, draft.mapping1, "audio", "Mapping screen 1 audio"))}
+              </MappingSection>
+            )}
+            {draft.mapping2 && (
+              <MappingSection
+                n={2}
+                mapping={draft.mapping2}
+                media={media}
+                showWarning={showWarning}
+                onChange={(mapping2) => set({ mapping2 })}
+                onReminder={(reminder) => update((d) => (d.mapping2 ? { ...d, mapping2: { ...d.mapping2, reminder } } : d))}
+                onFaq={(f) => update((d) => (d.mapping2 ? { ...d, mapping2: { ...d.mapping2, faq: f(d.mapping2.faq ?? []) } } : d))}
+              >
+                {renderSlot(mappingSlot(2, draft.mapping2, "video", "Second icon explanation video"))}
+                {renderSlot(mappingSlot(2, draft.mapping2, "audio", "Mapping screen 2 audio"))}
+              </MappingSection>
+            )}
+            {draft.barChart && (
+              <BarChartSection barChart={draft.barChart} media={media} showWarning={showWarning} onChange={(barChart) => set({ barChart })}>
+                <MediaSlot
+                  label="Bar chart tutorial video"
+                  link={draft.barChart.video.link}
+                  defaultLink={DEFAULT_MEDIA.barChartVideo}
+                  type="video"
+                  media={media}
+                  onChange={(link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, video: { link } } } : d))}
+                />
+                <MediaSlot
+                  label="Bar chart screen audio"
+                  link={draft.barChart.audio.link}
+                  defaultLink={DEFAULT_MEDIA.barChartAudio}
+                  type="audio"
+                  media={media}
+                  onChange={(link) => update((d) => (d.barChart ? { ...d, barChart: { ...d.barChart, audio: { link } } } : d))}
+                />
+              </BarChartSection>
+            )}
+            <article className={panel} aria-label="End of the study">
+              <Title className="text-xl">End of the study</Title>
+              <RichTextField
+                label="End of study message"
+                value={draft.thankYou.message}
+                onChange={(message) => update((d) => ({ ...d, thankYou: { ...d.thankYou, message } }))}
+              />
+              {renderSlot(thankYouAudio)}
+              <TextField
+                label="Survey"
+                placeholder="https://link-to-my-survey.org"
+                help="Optional. Enter the survey URL. You also need to set this up in your survey software to copy over the participant ID. The participant ID will be appended automatically; use {USER_ID} to place it elsewhere in the link, e.g. https://link-to-my-survey.org/?participant={USER_ID}"
+                value={draft.survey}
+                onChange={(survey) => set({ survey })}
+              />
+            </article>
+            <Section className="flex justify-end gap-3 px-0">
+              <Button type="button" variant="destructive" onClick={() => navigate("/study/overview")}>
+                Cancel
+              </Button>
+              {saveButton}
+            </Section>
+          </Container>
+          {uploading && (
+            <MediaUploadDialog
+              folders={loaderData.folders}
+              onClose={() => setUploading(false)}
+              onUploaded={(entry) => {
+                setMedia((m) => [...m, entry]);
+                setUploading(false);
+                setMessage(`File successfully uploaded! "${entry.name}" can now be selected.`);
+              }}
+            />
           )}
-          <article className={panel} aria-label="End of the study">
-            <Title className="text-xl">End of the study</Title>
-            <RichTextField
-              label="End of study message"
-              required
-              showWarning={showWarning}
-              value={draft.thankYou.message}
-              onChange={(message) => update((d) => ({ ...d, thankYou: { ...d.thankYou, message } }))}
-            />
-            {renderSlot(thankYouAudio)}
-            <TextField
-              label="Survey"
-              placeholder="https://link-to-my-survey.org"
-              help="Optional. Enter the survey URL. You also need to set this up in your survey software to copy over the participant ID. The participant ID will be appended automatically; use {USER_ID} to place it elsewhere in the link, e.g. https://link-to-my-survey.org/?participant={USER_ID}"
-              value={draft.survey}
-              onChange={(survey) => set({ survey })}
-            />
-          </article>
-          <Section className="flex justify-end gap-3 px-0">
-            <Button type="button" variant="destructive" onClick={() => navigate("/study/overview")}>
-              Cancel
-            </Button>
-            <Button type="button" onClick={() => void save()}>
-              {id ? "Update study" : "Create study"}
-            </Button>
-          </Section>
-        </Container>
-        {uploading && (
-          <UploadDialog
-            onClose={() => setUploading(false)}
-            onUploaded={(entry) => {
-              setMedia((m) => [...m, entry]);
-              setUploading(false);
-              setMessage(`File successfully uploaded! "${entry.name}" can now be selected.`);
-            }}
-          />
-        )}
-      </Section>
+        </Section>
+      </HelpSize.Provider>
     </Folders.Provider>
   );
 }

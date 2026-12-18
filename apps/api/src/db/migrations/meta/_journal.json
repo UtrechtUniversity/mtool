@@ -64,6 +64,13 @@
       "when": 1796847189215,
       "tag": "0008_study_updated_at",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797412744392,
+      "tag": "0009_fixed_icon_slots",
+      "breakpoints": true
     }
   ]
 }

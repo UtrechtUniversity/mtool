@@ -33,11 +33,11 @@ export function practiceSolutionCorrect(drawn: [string, string, number][], solut
 }
 
 export const BUTTON_IMAGES = {
-  bin: "/participant/buttons/bin.png",
+  bin: "/participant/buttons/bin.svg",
   next: "/participant/buttons/next.png",
   previous: "/participant/buttons/previous.png",
-  question: "/participant/buttons/question.png",
-  replay: "/participant/buttons/replay.png",
+  question: "/participant/buttons/question.svg",
+  replay: "/participant/buttons/replay.svg",
 } as const;
 
 export const HIGHLIGHT_COLOR = "lightskyblue";

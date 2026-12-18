@@ -70,6 +70,21 @@ describe("unique icon names on a Mapping screen (#111)", () => {
     expect(mappingIconError({ mapping1: { ...m, icons: unused, fixedIcon: { ...m.fixedIcon, ...uploaded } }, mapping2: null })).toBeNull();
   });
 
+  it("refuses two fixed icons with the same name but different images, and still parses a study saved with them", () => {
+    const m = newMapping();
+    const y = { image: { link: "/api/files/a/y.png" }, name: "Y", movable: false };
+    const message = 'Mapping Screen 1 has more than one icon named "Y". Please choose a different image for each icon.';
+    const withStart = { ...m, startIcon: { ...y, position: "left-center" as const } };
+    const withCenter = { ...m, centerIcon: { ...y, position: "center" as const } };
+    expect(mappingIconError({ mapping1: withStart, mapping2: null })).toBe(message);
+    expect(mappingIconError({ mapping1: withCenter, mapping2: null })).toBe(message);
+    const noEnd = { ...m.fixedIcon, image: { link: "" } };
+    expect(mappingIconError({ mapping1: { ...withCenter, fixedIcon: noEnd }, mapping2: null })).toBeNull();
+    expect(mappingIconError({ mapping1: { ...withCenter, fixedIcon: noEnd, startIcon: { ...y, image: { link: "/api/files/b/y.png" }, position: "left-center" } }, mapping2: null })).toBe(message);
+    const s = { ...newStudy(), topic: "Fish", barChart: null, introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
+    expect(studySettings.safeParse({ ...s, mapping1: withCenter }).success).toBe(true);
+  });
+
   it("refuses two icons with the same name, also when one is not ticked Use", () => {
     const m = newMapping();
     expect(mappingIconError({ mapping1: { ...m, icons: [...m.icons, { ...m.icons[0]! }] }, mapping2: null })).toBe(

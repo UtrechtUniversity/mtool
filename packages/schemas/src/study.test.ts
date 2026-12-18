@@ -7,10 +7,16 @@ import {
   barChartIncrementError,
   barChartRangeError,
   barChartZeroIncrementError,
+  FIXED_ICON_HEIGHTS,
+  fixedIconHeight,
   fixedIconPosition,
+  fixedIconSlotPosition,
+  newBarChart,
+  newMapping,
   newPracticeTask,
   newStudy,
   PRACTICE_FIXED_ICON_POSITION,
+  SAME_FIXED_POSITION_MESSAGE,
   practiceTask,
   practiceTaskError,
   storedBarChartError,
@@ -93,13 +99,42 @@ describe("fixed icon position of a Practice task (#270)", () => {
     expect(practiceTask.safeParse(task({ fixedIcon: { name: "sea", image: { link: "/api/files/a/sea.png" }, position: "middle" as never } })).success).toBe(false);
     expect(practiceTask.parse(task()).fixedIcon.position).toBeUndefined();
     expect(PRACTICE_FIXED_ICON_POSITION).toBe("right-center");
+    // Stored in a new task, so it is at half the height (#347); a task without a position keeps three quarters.
+    expect(newPracticeTask().fixedIcon.position).toBe("right-center");
+  });
+});
+
+describe("fixed icons start, center and end (#365)", () => {
+  it("have their own column and keep their height", () => {
+    expect(FIXED_ICON_HEIGHTS.map((h) => fixedIconSlotPosition("start", h))).toEqual(["top-left", "left-center", "bottom-left"]);
+    expect(FIXED_ICON_HEIGHTS.map((h) => fixedIconSlotPosition("center", h))).toEqual(["top-center", "center", "bottom-center"]);
+    expect(FIXED_ICON_HEIGHTS.map((h) => fixedIconSlotPosition("end", h))).toEqual(["top-right", "right-center", "bottom-right"]);
+    expect((["top-left", "bottom-right", "left-center", "center", "top-center"] as const).map(fixedIconHeight)).toEqual(["top", "bottom", "center", "center", "top"]);
+  });
+
+  it("are a new Mapping screen with only the end icon", () => {
+    const m = newStudy().mapping1!;
+    expect([m.startIcon!.image.link, m.centerIcon!.image.link, m.fixedIcon.image.link]).toEqual(["", "", "/participant/images/Y.png"]);
+  });
+
+  it("can't be saved on the same position, unless one of them has no image", () => {
+    const s = newStudy();
+    const m = s.mapping1!;
+    m.fixedIcon.position = "right-center";
+    m.startIcon = { image: { link: "/participant/images/X.png" }, position: "right-center", movable: false };
+    expect(studySettings.safeParse(s).error?.issues).toContainEqual(expect.objectContaining({ path: ["mapping1", "startIcon", "position"], message: SAME_FIXED_POSITION_MESSAGE }));
+    m.startIcon.position = "left-center";
+    m.centerIcon = { image: { link: "/participant/images/Z.png" }, position: "left-center", movable: false };
+    expect(studySettings.safeParse(s).error?.issues).toContainEqual(expect.objectContaining({ path: ["mapping1", "centerIcon", "position"], message: SAME_FIXED_POSITION_MESSAGE }));
+    m.centerIcon.image.link = "";
+    expect(studySettings.safeParse(s).error?.issues.filter((i) => i.message === SAME_FIXED_POSITION_MESSAGE) ?? []).toEqual([]);
   });
 });
 
 describe("bar chart axis start and end (#186)", () => {
   it("can't be equal, as the chart would have no room for an icon; a study stored with equal ones still loads", () => {
     const s = { ...newStudy(), topic: "Fish", introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
-    const barChart = { ...s.barChart!, title: "Catch", xTitle: "Year", yTitle: "Fish", xStart: 2020, xEnd: 2030, xStepSize: 2, yStart: 0, yEnd: 5, yStepSize: 1 };
+    const barChart = { ...newBarChart(), title: "Catch", xTitle: "Year", yTitle: "Fish", xStart: 2020, xEnd: 2030, xStepSize: 2, yStart: 0, yEnd: 5, yStepSize: 1 };
     const issue = (b: Partial<typeof barChart>) => studySettings.safeParse({ ...s, barChart: { ...barChart, ...b } }).error?.issues[0];
     expect(barChartError(barChart)).toBeNull();
     expect(barChartError({ ...barChart, yEnd: 0 })).toBe("Bar chart Y-axis start has to be smaller than Y-axis end.");
@@ -111,10 +146,37 @@ describe("bar chart axis start and end (#186)", () => {
   });
 });
 
+describe("a new study (#402)", () => {
+  it("has Mapping screen 1 on and Mapping screen 2 and the bar chart off", () => {
+    const s = newStudy();
+    expect(s.mapping1).not.toBeNull();
+    expect(s.mapping2).toBeNull();
+    expect(s.barChart).toBeNull();
+  });
+});
+
+describe("instruction audio (#354)", () => {
+  it("is on in a new study, and a study saved before the setting stays without it", () => {
+    const s = { ...newStudy(), topic: "Fish", barChart: null, introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
+    expect(studySettings.parse(s).instructionAudio).toBe(true);
+    delete s.instructionAudio;
+    expect(studySettings.parse(s)).not.toHaveProperty("instructionAudio");
+  });
+});
+
+describe("welcome and end of study message (#349)", () => {
+  it("can be left empty, also as the empty paragraph of the editor", () => {
+    const s = { ...newStudy(), topic: "Fish", barChart: null };
+    expect(studySettings.safeParse(s).success).toBe(true);
+    const empty = { ...s, introduction: { ...s.introduction, message: "<p></p>" }, thankYou: { ...s.thankYou, message: "<p></p>" } };
+    expect(studySettings.safeParse(empty).success).toBe(true);
+  });
+});
+
 describe("FAQ", () => {
   it("needs a question and an answer for every item", () => {
     const s = { ...newStudy(), topic: "Fish", barChart: null, introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
-    const withFaq = (faq: { question: string; answer: string }[]) => studySettings.safeParse({ ...s, mapping2: { ...s.mapping2!, faq } });
+    const withFaq = (faq: { question: string; answer: string }[]) => studySettings.safeParse({ ...s, mapping2: { ...newMapping(), faq } });
     expect(withFaq([{ question: "Why?", answer: "<p>Because.</p>" }]).success).toBe(true);
     expect(withFaq([]).success).toBe(true);
     const result = withFaq([{ question: "  ", answer: "<p>Because.</p>" }]);
@@ -158,7 +220,7 @@ describe("bar chart increment", () => {
 
   it("still loads from the settings of a stored study", () => {
     const s = { ...newStudy(), topic: "Fish", introduction: { ...newStudy().introduction, message: "Hi" }, thankYou: { ...newStudy().thankYou, message: "Bye" } };
-    const barChart = { ...s.barChart!, title: "Catch", xTitle: "Year", yTitle: "Fish", ...bars, xStepSize: 3 };
+    const barChart = { ...newBarChart(), title: "Catch", xTitle: "Year", yTitle: "Fish", ...bars, xStepSize: 3 };
     expect(studySettings.safeParse({ ...s, barChart }).success).toBe(true);
     expect(studySettings.safeParse({ ...s, barChart: { ...barChart, xStepSize: 5 } }).success).toBe(true);
   });

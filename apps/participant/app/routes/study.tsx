@@ -5,6 +5,7 @@ import zoomOutIcon from "@material-symbols/svg-400/outlined/zoom_out.svg";
 import {
   audioButtonPlace,
   BarChartCanvas,
+  barChartPanelLayout,
   canvasSettings,
   factorSettings,
   firstStep,
@@ -17,7 +18,6 @@ import {
   preloadImages,
   PRACTICE_FIXED_ICON,
   PRACTICE_ICONS,
-  practiceHelpSvg,
   practiceSolutionCorrect,
   previousMappingScreen,
   previousStep,
@@ -43,7 +43,7 @@ import {
   DEFAULT_MEDIA,
   DEFAULT_PATH_ERROR_MESSAGE,
   DEFAULT_PRACTICE_FAIL_TEXT,
-  PRACTICE_FIXED_ICON_POSITION,
+  richTextIsEmpty,
   type ParticipantStudy,
   type SessionData,
 } from "@mtool/schemas";
@@ -195,19 +195,17 @@ const screenAudio = (s: ParticipantStudy, step: CanvasStep) =>
 /** The audio a screen plays when it opens, which the sound button turns on and off (#30). */
 function instructionSound(s: ParticipantStudy, screen: Screen) {
   if (screen === "menu") return s.welcomeAudio;
+  if (screen === "consent") return s.consentAudio ?? "";
   if (screen === "thankYouScreen") return s.thankYouAudio;
   return CANVAS_STEPS.includes(screen as CanvasStep) ? screenAudio(s, screen as CanvasStep) : "";
 }
 
-/** On the bar chart the sound button lines up with the replay button; on the welcome and thank-you pages nothing sits next to it, so it gets room below. */
-function liftedOffBarChart(button: { size: number; at: { x: number; y: number } }, screen: Screen) {
-  return screen === "barChartDrawing" ? button : { ...button, at: { ...button.at, y: button.at.y - button.size / 2 } };
-}
+const SOUND_BLOCKED_MESSAGE = "Your browser turned the sound off. Click the sound button to turn it on.";
 
 /** Whether a screen has a FAQ button, an icon after question (#29). */
 const hasFaq = (s: ParticipantStudy, screen: Screen) => (screen === "mapping1" || screen === "mapping2") && !!s[screen]?.faq?.length;
 
-/** Whether a screen has a Task reminder button, an icon next to replay (#243); on the Practice task it is Help, with the same icon. */
+/** Whether a screen has a Written task instruction icon next to replay (#243, #364), on the Mapping screens and the Practice task. */
 const hasReminder = (s: ParticipantStudy, screen: Screen) => (screen === "practiceMapping" ? !!s.practice.helpText : (screen === "mapping1" || screen === "mapping2") && !!s[screen]?.reminder);
 
 // Increases with every build, also across page loads, so the server can keep the newest upload of a screen.
@@ -240,6 +238,8 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   const audioOnRef = useRef(false);
   // Turned off with the sound button, now or earlier in the session: only then replay, the icon names and the feedback sounds are silent (#295).
   const mutedByParticipant = useRef(false);
+  // Off because the browser blocked autoplay, not by the participant's choice (#432).
+  const [blockedByBrowser, setBlockedByBrowser] = useState(false);
   const [windowSize, setWindowSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const navigate = useNavigate();
   const { hash, pathname, search } = useLocation();
@@ -295,7 +295,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     if (target === "menu" || target === "decline" || !reachable(target)) {
       showScreen("menu", "menu", true);
       playInstruction(study.welcomeAudio);
-    } else if (target === "consent") showScreen("consent");
+    } else if (target === "consent") displayConsent();
     else displayStep(target);
   });
 
@@ -337,7 +337,8 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     leave();
     place.current = target;
     entry.current = window.history.state?.usr;
-    if (target === "menu" || target === "consent" || target === "decline") showScreen(target);
+    if (target === "consent") displayConsent();
+    else if (target === "menu" || target === "decline") showScreen(target);
     else displayStep(target);
   });
 
@@ -420,15 +421,39 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   function setAudio(on: boolean) {
     audioOnRef.current = on;
     setAudioOn(on);
+    if (on) setBlockedByBrowser(false);
   }
 
   // When the browser blocks autoplay, the button shows the sound as off, so one tap starts it.
   function playInstruction(src: string) {
     if (!audioOnRef.current || !src) return;
     void playAudio(src).then((ok) => {
-      if (!ok && audioOnRef.current) setAudio(false);
+      if (ok || !audioOnRef.current) return;
+      setAudio(false);
+      setBlockedByBrowser(true);
     });
   }
+
+  // The browser allows sound after a click, so the participant's next click on a button of the study turns
+  // back on what the browser turned off (#432): a button that opens another screen plays that screen's audio,
+  // any other button the audio of this screen. The sound button itself is the participant's own choice.
+  const unblockAudio = useEffectEvent((target: EventTarget | null) => {
+    const button = target instanceof Element ? target.closest("button") : null;
+    if (!button || button.classList.contains("audio-toggle") || mutedByParticipant.current) return;
+    const before = screenRef.current;
+    setAudio(true);
+    setTimeout(() => {
+      if (screenRef.current === before) playInstruction(instructionSound(study, before));
+    });
+  });
+
+  useEffect(() => {
+    if (!blockedByBrowser) return;
+    // In the capture phase, so the sound is on before the button opens the next screen.
+    const click = (e: MouseEvent) => unblockAudio(e.target);
+    window.addEventListener("click", click, true);
+    return () => window.removeEventListener("click", click, true);
+  }, [blockedByBrowser]);
 
   // Replay and the icon names: silent while the participant has turned the sound off (#295). Off only
   // because the browser blocked autoplay or the study doesn't play it automatically, a click plays it and
@@ -444,6 +469,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     const on = !audioOnRef.current;
     mutedByParticipant.current = !on;
     setAudio(on);
+    setBlockedByBrowser(false);
     saveAudioChoice(study.id, on);
     if (on) playInstruction(instructionSound(study, screenRef.current));
     else pauseAudio();
@@ -474,6 +500,12 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     setScreen(next);
     setReminderOpen(next === "mapping1" || next === "mapping2");
     setFaqOpen(false);
+  }
+
+  function displayConsent() {
+    if (goingBack.current) return;
+    showScreen("consent");
+    playInstruction(instructionSound(study, "consent"));
   }
 
   function displayVideo(step: VideoStep) {
@@ -522,7 +554,13 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         setReadyScreens((all) => ({ ...all, [step]: true }));
       });
     if (step === "barChartDrawing") {
-      const chart = new BarChartCanvas(el, { ...common, barChart: study.barChart!, showPrevious: previousMappingScreen(flow, step) !== null });
+      const chart = new BarChartCanvas(el, {
+        ...common,
+        barChart: study.barChart!,
+        showPrevious: previousMappingScreen(flow, step) !== null,
+        onButtonLabels: (labels) => setButtonLabels((all) => ({ ...all, [step]: labels })),
+        buttonLabels: labelTexts,
+      });
       canvases.current[step] = chart;
       markReady(Array.isArray(saved) ? chart.restore(saved as number[]) : chart.ready);
       return;
@@ -534,7 +572,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
             icons: task?.icons ?? PRACTICE_ICONS,
             fixedIcon: task ? task.fixedIcon : PRACTICE_FIXED_ICON,
             fixedIconName: task ? task.fixedIconName : fixedIconName(PRACTICE_FIXED_ICON),
-            fixedIconPosition: task?.fixedIconPosition ?? PRACTICE_FIXED_ICON_POSITION,
+            fixedIconPosition: task?.fixedIconPosition,
             fixedIconMovable: true,
           }
         : step === "mapping1"
@@ -547,6 +585,10 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       startIconName: screen?.startIconName,
       startIconPosition: screen?.startIconPosition,
       startIconMovable: screen?.startIconMovable,
+      centerIcon: screen?.centerIcon,
+      centerIconName: screen?.centerIconName,
+      centerIconPosition: screen?.centerIconPosition,
+      centerIconMovable: screen?.centerIconMovable,
       directionCheck: screen?.directionCheck,
       onDirectionError: () => {
         setDirectionMessage(study.directionErrorMessage || DEFAULT_DIRECTION_ERROR_MESSAGE);
@@ -686,7 +728,8 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     // Only when the entry below is known to be the previous step; an entry opened by its address has none below it.
     if (window.history.state?.usr?.below !== previous || backFailed.current) {
       backFailed.current = false;
-      if (previous === "menu" || previous === "consent") showScreen(previous);
+      if (previous === "menu") showScreen(previous);
+      else if (previous === "consent") displayConsent();
       else displayStep(previous);
       return;
     }
@@ -708,7 +751,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     goingBack.current = null;
   }
 
-  const start = () => (study.useConsent ? showScreen("consent") : displayStep(firstStep(flow)));
+  const start = () => (study.useConsent ? displayConsent() : displayStep(firstStep(flow)));
   // The API makes these links absolute, but studies downloaded to the device before that still have them as entered.
   const surveyLink = surveyUrl(absoluteUrl(study.survey), userId);
   const consentLink = absoluteUrl(study.consentLink);
@@ -721,10 +764,11 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
   const panel = rightPanelLayout(cs, hasReminder(study, screen), hasFaq(study, screen));
   const panelBox = { left: cs.w - cs.rightSideWidth, width: cs.rightSideWidth };
   const onMappingScreen = screen === "practiceMapping" || screen === "mapping1" || screen === "mapping2";
-  const audioButton = onMappingScreen ? { size: panel.iconSize, at: panel.sound } : liftedOffBarChart(audioButtonPlace(cs), screen);
+  const onBarChart = screen === "barChartDrawing";
+  const audioButton = onMappingScreen || onBarChart ? { size: panel.iconSize, at: onBarChart ? barChartPanelLayout(cs).sound : panel.sound } : audioButtonPlace(cs);
   // With the icon size of the screen's canvas, so the zoom buttons stay clear of a fixed icon in their corner.
   const zoomIcons = screenIcons.length;
-  const zoomIconSize = onMappingScreen ? factorSettings(cs, screen, zoomIcons, screen !== "practiceMapping" && !!study.customIcons).iconSize : 0;
+  const zoomIconSize = onMappingScreen ? factorSettings(cs, screen, zoomIcons, screen !== "practiceMapping" && !!study.customIcons, !!study.practice.task).iconSize : 0;
   const zoomButtons = zoomButtonPlaces(cs, zoomIconSize);
   const zoom = zooms[screen];
   const reminder = screen === "mapping1" || screen === "mapping2" ? (study[screen]?.reminder ?? "") : "";
@@ -736,8 +780,12 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
     <>
       <div className="screen" style={shown("menu")} data-screen="menu">
         <div className="centered">
-          <RichText className="message my-4" html={study.welcome} />
-          <br />
+          {!richTextIsEmpty(study.welcome) && (
+            <>
+              <RichText className="message my-4" html={study.welcome} />
+              <br />
+            </>
+          )}
           <Button id="btn-introduction" type="button" variant="outline" className={`${participantButton} w-full`} onClick={start}>
             Start
           </Button>
@@ -804,7 +852,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
       ))}
       {iconLabels[screen] && <IconLabels key={screen} labels={iconLabels[screen]} />}
       {buttonLabels[screen] && (
-        <ButtonLabels key={`buttons-${screen}`} labels={buttonLabels[screen]} panel={panelBox} onPress={(key) => (canvases.current[screen as CanvasStep] as MappingCanvas).press(key)} />
+        <ButtonLabels key={`buttons-${screen}`} labels={buttonLabels[screen]} panel={panelBox} onPress={(key) => canvases.current[screen as CanvasStep]?.press(key)} />
       )}
       {newConceptBoxes[screen] && readyScreens[screen] && (
         <NewConcept key={`concept-${screen}`} box={newConceptBoxes[screen]} onAdd={(name) => (canvases.current[screen as CanvasStep] as MappingCanvas).addCustomIcon(name)} />
@@ -834,7 +882,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         ))}
 
       {soundButton && (
-        <PanelTooltip label={labelTexts.sound} panel={onMappingScreen ? panelBox : undefined}>
+        <PanelTooltip label={labelTexts.sound} panel={onMappingScreen || onBarChart ? panelBox : undefined}>
           <button
             type="button"
             className="audio-toggle"
@@ -844,9 +892,23 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
             style={{ left: audioButton.at.x - audioButton.size / 2, top: audioButton.at.y - audioButton.size / 2, width: audioButton.size, height: audioButton.size }}
             onClick={toggleAudio}
           >
-            <img src={`/participant/buttons/sound-${audioOn ? "on" : "off"}.png`} alt="" />
+            <img src={`/participant/buttons/sound-${audioOn ? "on" : "off"}.svg`} alt="" />
           </button>
         </PanelTooltip>
+      )}
+      {soundButton && blockedByBrowser && (
+        <p
+          className="sound-blocked"
+          role="status"
+          data-panel={onMappingScreen || onBarChart ? "right" : "left"}
+          style={
+            onMappingScreen || onBarChart
+              ? { right: cs.w - panelBox.left + 8, top: audioButton.at.y }
+              : { left: audioButton.at.x + audioButton.size / 2 + 12, top: audioButton.at.y }
+          }
+        >
+          {SOUND_BLOCKED_MESSAGE}
+        </p>
       )}
 
       {screen === "practiceMapping" && practiceTask && (
@@ -854,7 +916,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
           buttonClass={participantButton}
           left={practiceTask.fixedIconPosition === "top-right"}
           view={practiceView}
-          svg={practiceHelpSvg({
+          help={{
             ...practiceTask,
             arrows: practiceTask.arrows ?? {
               usePositiveArrows: study.usePositiveArrows,
@@ -862,14 +924,14 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
               useDoubleHeadedArrows: study.useDoubleHeadedArrows,
               useWeightedArrows: study.useWeightedArrows,
             },
-          })}
+          }}
         />
       )}
       {practiceHelpText && (
         <>
           <Dialog open={practiceHelpOpen} onOpenChange={setPracticeHelpOpen}>
             <DialogContent showCloseButton={false} data-testid="practice-help-text">
-              <DialogTitle>Task reminder</DialogTitle>
+              <DialogTitle>Written task instruction</DialogTitle>
               <DialogDescription className="text-base whitespace-pre-line text-foreground">{practiceHelpText}</DialogDescription>
               <DialogFooter>
                 <DialogClose asChild>
@@ -945,20 +1007,20 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
             style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
             onClick={() => setPracticeHelpOpen(true)}
           >
-            <img src="/participant/buttons/reminder.png" alt="" />
+            <img src="/participant/buttons/reminder.svg" alt="" />
           </button>
         </PanelTooltip>
       )}
       {panel.faq && (
-        <PanelTooltip label="FAQ" panel={panelBox}>
+        <PanelTooltip label={labelTexts.faq} panel={panelBox}>
           <button
             type="button"
             className="faq-button"
-            aria-label="FAQ"
+            aria-label={labelTexts.faq}
             style={{ left: panel.faq.x - panel.iconSize / 2, top: panel.faq.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
             onClick={() => setFaqOpen(true)}
           >
-            <img src="/participant/buttons/faq.png" alt="" />
+            <img src="/participant/buttons/faq.svg" alt="" />
           </button>
         </PanelTooltip>
       )}
@@ -974,13 +1036,13 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
               style={{ left: panel.reminder.x - panel.iconSize / 2, top: panel.reminder.y - panel.iconSize / 2, width: panel.iconSize, height: panel.iconSize }}
               onClick={() => setReminderOpen(true)}
             >
-              <img src="/participant/buttons/reminder.png" alt="" />
+              <img src="/participant/buttons/reminder.svg" alt="" />
             </button>
           </PanelTooltip>
           <Dialog open={reminderOpen} onOpenChange={setReminderOpen}>
             <DialogContent aria-describedby={undefined} showCloseButton={false}>
               <DialogHeader>
-                <DialogTitle>Task reminder</DialogTitle>
+                <DialogTitle>Written task instruction</DialogTitle>
               </DialogHeader>
               <RichText className="max-h-[60vh] overflow-y-auto" html={reminder} />
               <DialogFooter>
@@ -997,7 +1059,7 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
 
       <div className="screen" style={shown("thankYouScreen")} data-screen="thankYouScreen">
         <div className="centered explanation">
-          <RichText className="message my-4" html={study.thanks} />
+          {!richTextIsEmpty(study.thanks) && <RichText className="message my-4" html={study.thanks} />}
           {surveyLink && (
             <a id="survey-link" href={surveyLink} target="_blank" rel="noopener noreferrer" className="underline">
               Survey Link

@@ -1,3 +1,5 @@
+import { DEFAULT_MEDIA } from "@mtool/schemas";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { mediaFile } from "./screenshots.ts";
@@ -17,5 +19,14 @@ describe("mediaFile", () => {
     expect(mediaFile("/api/files/%E0%A4%A", "/srv/media")).toBeNull();
     expect(mediaFile("https://example.org/a.png", "/srv/media")).toBeNull();
     expect(mediaFile("", "/srv/media")).toBeNull();
+  });
+
+  // Icons are scaled to fit the same square, so the default start icon is as large as the fixed icon only with the same margins (#405).
+  it("finds the default start icon image as large as the default fixed icon image", () => {
+    const pngSize = (link: string) => {
+      const data = readFileSync(mediaFile(link, "/srv/media")!);
+      return [data.readUInt32BE(16), data.readUInt32BE(20)];
+    };
+    expect(pngSize(DEFAULT_MEDIA.startIconImage)).toEqual(pngSize(DEFAULT_MEDIA.fixedIconImage));
   });
 });

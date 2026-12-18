@@ -42,9 +42,8 @@ export function canvasSettings(w: number, h: number) {
     // The reference version has fixed offsets of 40 and 100 px, which push the replay button off a narrow window; these equal them at 1280 px wide.
     questionButtonX: leftSideWidth / 2 + 0.75 * buttonSize,
     replayButtonX: leftSideWidth / 2 - 1.875 * buttonSize,
-    // Top right of the drawing area, a fifth larger than in the reference version (#14).
+    // The help image of the default Practice task is at the top right of the drawing area.
     practiceImageMargin: h * 0.02,
-    practiceImageHeight: h * 0.36,
     color: { sidePanels: "#EAEAEA", leftDivider: "#BBBBBB", rightDivider: "#AAAAAA" },
   };
 }
@@ -66,18 +65,30 @@ export function factorPositions(lineHeight: number, leftSideWidth: number, n: nu
   return Array.from({ length: n }, (_, i) => ({ x: space * ((i % perRow) + 0.5), y: lineHeight * (firstRow + Math.floor(i / perRow) + 0.5) }));
 }
 
-/** `newConceptRow`: the left panel has a row above the icons for the participant's "Create New Concept" box (#25). */
-export function factorSettings(cs: CanvasSettings, mappingType: MappingType, nFactors: number, newConceptRow = false) {
+// The rows of the 15 default icons of a Mapping screen; the icons of the default Practice task are at least as small as those (#401).
+const MAPPING_ICON_LINES = 5;
+// The help image of the default Practice task is as high that its smiley (284 of its 1023 px) is as large as the smiley on the canvas (94 of 100 px) (#401).
+const PRACTICE_IMAGE_PER_ICON = (0.94 * 1023) / 284;
+
+/**
+ * `newConceptRow`: the left panel has a row above the icons for the participant's "Create New Concept" box (#25).
+ * `ownPractice`: a Practice task the researcher composed, which keeps its own icon size and fixed icon place.
+ */
+export function factorSettings(cs: CanvasSettings, mappingType: MappingType, nFactors: number, newConceptRow = false, ownPractice = false) {
   const perRow = 3;
   const lines = Math.ceil(nFactors / perRow) + (newConceptRow ? 1 : 0);
   const lineHeight = cs.h / (2 + lines);
-  const iconSize = Math.min(0.9 * lineHeight, cs.leftSideWidth / 3);
+  const defaultPractice = mappingType === "practiceMapping" && !ownPractice;
+  const sizeLines = defaultPractice ? Math.max(lines, MAPPING_ICON_LINES) : lines;
+  const iconSize = Math.min((0.9 * cs.h) / (2 + sizeLines), cs.leftSideWidth / 3);
+  const practiceImageHeight = iconSize * PRACTICE_IMAGE_PER_ICON;
   const xFixedFactor = {
     right: cs.w - cs.rightSideWidth - 1.5 * iconSize,
     left: cs.leftSideWidth + 1.5 * iconSize,
     center: cs.leftSideWidth + 0.5 * cs.availableWidth,
   };
-  const yFixedFactor = mappingType === "practiceMapping" ? (cs.h * 3) / 4 : cs.h / 2;
+  // In the default Practice task halfway between the help image and the bottom of the canvas (#401).
+  const yFixedFactor = defaultPractice ? (cs.practiceImageMargin + practiceImageHeight + cs.h) / 2 : mappingType === "practiceMapping" ? (cs.h * 3) / 4 : cs.h / 2;
   const top = 1.5 * iconSize;
   const bottom = cs.h - 1.5 * iconSize;
   return {
@@ -89,18 +100,30 @@ export function factorSettings(cs: CanvasSettings, mappingType: MappingType, nFa
       "top-right": { x: xFixedFactor.right, y: top },
       "bottom-left": { x: xFixedFactor.left, y: bottom },
       "bottom-right": { x: xFixedFactor.right, y: bottom },
-      "left-center": { x: xFixedFactor.left, y: yFixedFactor },
-      "right-center": { x: xFixedFactor.right, y: yFixedFactor },
-      center: { x: xFixedFactor.center, y: yFixedFactor },
+      "left-center": { x: xFixedFactor.left, y: cs.h / 2 },
+      "right-center": { x: xFixedFactor.right, y: cs.h / 2 },
+      center: { x: xFixedFactor.center, y: cs.h / 2 },
+      "top-center": { x: xFixedFactor.center, y: top },
+      "bottom-center": { x: xFixedFactor.center, y: bottom },
     } satisfies Record<FixedPosition, XY>,
     highlightMargin: lineHeight * 0.2,
     iconSize,
+    practiceImageHeight,
     minIconDistance: iconSize,
     initialFactorPositions: factorPositions(lineHeight, cs.leftSideWidth, nFactors, perRow, newConceptRow ? 2 : 1),
     newConceptBox: newConceptRow ? { x: 0, y: lineHeight, w: cs.leftSideWidth, h: lineHeight } : null,
   };
 }
 export type FactorSettings = ReturnType<typeof factorSettings>;
+
+/**
+ * Where the fixed icon is. Without a chosen position, as in the default Practice task and own ones saved before #270, it is
+ * at the right, in the default Practice task halfway below its help image (#401) and in an own one at three quarters of the height;
+ * a chosen center position is at half the height (#347).
+ */
+export function fixedIconPlace(fs: FactorSettings, position?: FixedPosition): XY {
+  return position ? fs.fixedFactorPositions[position] : { x: fs.xFixedFactor.right, y: fs.yFixedFactor };
+}
 
 /**
  * Arrow buttons offered on a screen (`getUsedArrows`). The default Practice task only has positive arrows, with
@@ -118,21 +141,27 @@ export function usedArrows(mappingType: MappingType, flags: ArrowFlags, ownPract
   );
 }
 
+const DIVIDER_COLOR = "#C8C8C8";
+
 /**
  * The right panel from the top (#230): the icons, all the same size, two to a row, in the order replay, Task reminder (#243, only with `reminder`), question, FAQ (#29, only with `faq`),
- * sound (#30) and bin, then a soft border and the arrow buttons.
+ * sound (#30) and bin, then a soft border, the arrow buttons, and another soft border above the Next hand (#399).
  */
 export function rightPanelLayout(cs: CanvasSettings, reminder = false, faq = false) {
   const b = cs.buttonSize;
   const gap = b / 4;
   const left = cs.w - cs.rightSideWidth;
-  // The button size follows the window width; in a short, wide window the rows would leave the arrows too little room.
-  const iconSize = Math.min(b * 0.7, cs.h / 15);
-  const slot = (i: number): XY => ({ x: left + (cs.rightSideWidth * ((i % 2) + 0.5)) / 2, y: gap + iconSize / 2 + Math.floor(i / 2) * (iconSize + gap / 2) });
+  // The button size follows the window width, a bit closer to the size of the left panel icons (#434); in a short, wide window the rows
+  // would leave the arrows too little room.
+  const iconSize = Math.min(b * 0.85, cs.h / 12);
+  // The same space between the two columns as at the panel's edges (#361).
+  const space = (cs.rightSideWidth - 2 * iconSize) / 3;
+  const slot = (i: number): XY => ({ x: left + space + iconSize / 2 + (i % 2) * (iconSize + space), y: gap + iconSize / 2 + Math.floor(i / 2) * (iconSize + gap / 2) });
   const r = reminder ? 1 : 0;
   const f = faq ? 1 : 0;
   const bin = slot(3 + r + f);
   const dividerY = bin.y + iconSize / 2 + gap / 2;
+  const handDividerY = cs.h - b - gap / 2;
   return {
     iconSize,
     replay: slot(0),
@@ -140,27 +169,42 @@ export function rightPanelLayout(cs: CanvasSettings, reminder = false, faq = fal
     question: slot(1 + r),
     faq: faq ? slot(2 + r) : null,
     sound: slot(2 + r + f),
-    divider: { left: left + gap, top: dividerY, width: cs.rightSideWidth - 2 * gap, color: "#C8C8C8" },
+    divider: { left: left + gap, top: dividerY, width: cs.rightSideWidth - 2 * gap, color: DIVIDER_COLOR },
     bin,
     arrowsTop: dividerY + gap / 2,
+    handDivider: { left: left + gap, top: handDividerY, width: cs.rightSideWidth - 2 * gap, color: DIVIDER_COLOR },
+    arrowsBottom: handDividerY - gap / 2,
   };
 }
 
+/** The soft border below the Previous hand at the top of the left panel (#399), as the right panel has between its icons and arrows. */
+export function leftPanelDivider(cs: CanvasSettings) {
+  const b = cs.buttonSize;
+  const gap = b / 4;
+  return { left: gap, top: b + gap / 2, width: cs.leftSideWidth - 2 * gap, color: DIVIDER_COLOR };
+}
+
+/** The bar chart has only replay and sound of those icons (#368), which close up as the icons of a Mapping screen do: sound comes right after replay. */
+export function barChartPanelLayout(cs: CanvasSettings) {
+  const { iconSize, replay, question: second } = rightPanelLayout(cs);
+  return { iconSize, replay, sound: second };
+}
+
 /**
- * Arrow buttons stacked from `top` (below the bin) down to the next button; the distance between them
- * is capped at twice the arrow head. `above` is how far a button reaches above its centre: in a short
+ * Arrow buttons stacked between `top` (below the bin) and `bottom` (above the Next hand), centred between them (#400); the distance
+ * between them is capped at twice the arrow head. `above` is how far a button reaches above its centre: in a short
  * window the first one is moved down, so its label stays below the bin (#230).
  */
-function arrowLayout(cs: CanvasSettings, n: number, top: number, above: number) {
-  let space = Math.min((cs.h - top - cs.buttonSize) / n, cs.h / 10);
-  if (above > space / 2) space = Math.min(space, (cs.h - top - cs.buttonSize - above) / (n - 0.5));
-  const first = top + Math.max(space / 2, above);
+function arrowLayout(cs: CanvasSettings, n: number, top: number, bottom: number, above: number) {
+  let space = Math.min((bottom - top) / n, cs.h / 10);
+  if (above > space / 2) space = Math.min(space, (bottom - top - above) / (n - 0.5));
+  const first = top + Math.max((bottom - top - n * space) / 2 + space / 2, above);
   return { space, positions: Array.from({ length: n }, (_, i) => ({ x: cs.w - cs.rightSideWidth / 2, y: first + space * i })) };
 }
 
-/** Arrow buttons stacked below the bin, down to the next button. */
+/** Arrow buttons stacked below the bin, down to the border above the next button. */
 export function arrowPositions(cs: CanvasSettings, n: number, top: number, above = 0): XY[] {
-  return arrowLayout(cs, n, top, above).positions;
+  return arrowLayout(cs, n, top, rightPanelLayout(cs).arrowsBottom, above).positions;
 }
 
 /** How far the arrow buttons reach above their centre: the "+"/"-" label when they have one, otherwise the arrow head. */
@@ -188,7 +232,8 @@ export function arrowSettings(cs: CanvasSettings, mappingType: MappingType, flag
   const used = usedArrows(mappingType, flags, ownPractice);
   const lineWidth = arrowLineWidths(cs, used);
   const above = arrowButtonsAbove(used, lineWidth, headSize);
-  const { space, positions } = arrowLayout(cs, used.length, rightPanelLayout(cs, reminder, faq).arrowsTop, above);
+  const panel = rightPanelLayout(cs, reminder, faq);
+  const { space, positions } = arrowLayout(cs, used.length, panel.arrowsTop, panel.arrowsBottom, above);
   return {
     positions,
     // In a very short window the buttons are drawn smaller, so a label stays clear of the arrow above it (#232).
@@ -237,6 +282,16 @@ export function arrowLabelKey(weight: number, used: readonly number[]): ButtonLa
 /** The name of an arrow button: the researcher's text (#300) or the default. */
 export const arrowName = (weight: number, used: readonly number[], labels: ButtonLabelTexts = BUTTON_LABELS): string => labels[arrowLabelKey(weight, used)];
 
+/**
+ * The labels of the arrow buttons participants of a study can get (#350): on its Mapping screens, and on its Practice task
+ * unless `practice` is null. `practice`: the arrows of an own Practice task, or "default".
+ */
+export function offeredArrowLabels(study: ArrowFlags, practice: ArrowFlags | "default" | null): Set<ButtonLabelKey> {
+  const screens = [usedArrows("mapping1", study)];
+  if (practice) screens.push(practice === "default" ? usedArrows("practiceMapping", study) : usedArrows("practiceMapping", practice, true));
+  return new Set(screens.flatMap((used) => used.map((w) => arrowLabelKey(w, used))));
+}
+
 export const ARROW_LABEL_FONT_SIZE = 25;
 
 /** Centre of the "+"/"-" label above an arrow pointing right from `start`; `scale` is the size of a scaled arrow button. */
@@ -263,13 +318,13 @@ export function mappingButtonPlaces(cs: CanvasSettings, showPrevious: boolean, r
   };
 }
 
-/** Size and centre of the sound on/off button (#30) on the bar chart: in the bottom row of the left panel, next to the replay button. On a Mapping screen it is in the right panel (`rightPanelLayout`). */
+/** Size and centre of the sound on/off button (#30) on the welcome, consent and thank-you pages, at the bottom left. On the other screens it is in the right panel (`rightPanelLayout`, `barChartPanelLayout`). */
 export function audioButtonPlace(cs: CanvasSettings): { size: number; at: XY } {
   const b = cs.buttonSize;
   const size = b * 0.7;
   const replayRight = cs.replayButtonX + size / 2;
   const questionLeft = cs.questionButtonX - b / 2;
-  return { size, at: { x: (replayRight + questionLeft) / 2, y: cs.h - size / 1.5 } };
+  return { size, at: { x: (replayRight + questionLeft) / 2, y: cs.h - size / 1.5 - size / 2 } };
 }
 
 /**
@@ -447,6 +502,14 @@ export function outsideMappingArea(cs: CanvasSettings, iconSize: number, p: XY, 
 export function clearOfLeftPanel(cs: CanvasSettings, iconSize: number, p: XY): XY {
   const minX = cs.leftSideWidth + cs.borderWidth + iconSize / 2;
   return p.x >= cs.leftSideWidth && p.x < minX ? { x: minX, y: p.y } : p;
+}
+
+/**
+ * Whether an icon dropped or put at `p` goes back in the left panel (#356): its centre is more than a quarter of an
+ * icon past the edge, so an icon meant to go close to the panel isn't removed with its arrows by a small overshoot.
+ */
+export function backInLeftPanel(cs: CanvasSettings, iconSize: number, p: XY): boolean {
+  return p.x >= 0 && p.x < cs.leftSideWidth - iconSize / 4 && p.y >= 0 && p.y <= cs.h;
 }
 
 /**

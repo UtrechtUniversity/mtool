@@ -19,6 +19,20 @@ export function javaDateString(d: Date): string {
   return `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC ${d.getUTCFullYear()}`;
 }
 
+/** A time followed by its time zone, then maybe the name of the zone as in "GMT+0200 (Central European Summer Time)". */
+const WITH_ZONE = /\d{2}:\d{2}(:\d{2}(\.\d+)?)? ?(Z|(GMT|UTC)([+-]\d{2}:?\d{2})?|[+-]\d{2}:?\d{2})(?= \(|$)/;
+
+/**
+ * The start of a screen in UTC, like the other times (#371). The participant app stores it as text in the
+ * time zone of the participant's device. Text that doesn't say its time zone is left as it is.
+ */
+function screenStart(start: string): string {
+  const zone = WITH_ZONE.exec(start);
+  // Without the name of the zone, which is in the language of the device.
+  const date = new Date(zone ? start.slice(0, zone.index + zone[0].length) : NaN);
+  return Number.isNaN(date.getTime()) ? start : javaDateString(date);
+}
+
 /** A float as Java prints it: whole numbers keep ".0". */
 const javaFloat = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
 
@@ -76,7 +90,7 @@ export function sessionRows(s: ExportSession): string[][] {
     const custom = new Set(r.customIcons);
     const yesNo = (name: string) => (custom.has(name) ? "yes" : "no");
     for (const [from, to, weight] of r.connections) {
-      rows.push([[s.id, start, total, type, r.start, String(r.duration), from, to, String(weight), "", ""], [yesNo(from), yesNo(to)]]);
+      rows.push([[s.id, start, total, type, screenStart(r.start), String(r.duration), from, to, String(weight), "", ""], [yesNo(from), yesNo(to)]]);
     }
   };
   if (s.mapping1Result) mapping("mapping1", s.mapping1Result);
@@ -84,7 +98,7 @@ export function sessionRows(s: ExportSession): string[][] {
   if (s.barChartResult) {
     const r = s.barChartResult;
     for (const [x, y] of r.bars) {
-      rows.push([[s.id, start, total, "barChart", r.start, String(r.duration), "", "", "", String(x), String(y)], ["", ""]]);
+      rows.push([[s.id, start, total, "barChart", screenStart(r.start), String(r.duration), "", "", "", String(x), String(y)], ["", ""]]);
     }
   }
   // Also when every saved screen is still empty, so the session is not left out of the export.

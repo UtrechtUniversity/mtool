@@ -1,7 +1,7 @@
-import type { ParticipantBarChart } from "@mtool/schemas";
+import { BUTTON_LABELS, type ButtonLabelTexts, type ParticipantBarChart } from "@mtool/schemas";
 import { FabricImage, FabricText, Point, Polygon, Rect, type Canvas, type FabricObject } from "fabric";
-import { axisOutline, axisSettings, canvasSettings, type AxisSettings, type ButtonName, type ButtonPlaces, type CanvasSettings, type XY } from "./geometry.ts";
-import { addButtons, createPanelCanvas, layoutPanels, loadImage, placeButtons, sizeImage } from "./mapping-canvas.ts";
+import { axisOutline, axisSettings, barChartPanelLayout, canvasSettings, type AxisSettings, type ButtonName, type ButtonPlaces, type CanvasSettings, type XY } from "./geometry.ts";
+import { addButtons, createPanelCanvas, isTouch, layoutPanels, loadImage, placeButtons, sizeImage, type ButtonLabel } from "./mapping-canvas.ts";
 
 // The bar chart screen of the reference version (participant/barChartScreen.js), on fabric 7.
 
@@ -15,6 +15,10 @@ export interface BarChartCanvasOptions {
   onReplay: () => void;
   /** Called whenever the bars change. */
   onChange?: () => void;
+  /** Called with the replay button, for its hover label as on a Mapping screen, whenever it moves or the mouse enters or leaves it (#368). */
+  onButtonLabels?: (labels: ButtonLabel[]) => void;
+  /** The texts of the labels (#300); absent: the defaults. */
+  buttonLabels?: ButtonLabelTexts;
 }
 
 export class BarChartCanvas {
@@ -26,6 +30,7 @@ export class BarChartCanvas {
   private readonly maxIcons: number;
   private axes: FabricObject[] = [];
   private buttons = new Map<ButtonName, FabricImage>();
+  private replayHovered = false;
   private readonly b: ParticipantBarChart;
   /** Per bar: the next free position, counted from yStart as in the reference version. */
   private readonly bars: number[];
@@ -53,15 +58,40 @@ export class BarChartCanvas {
       replay: () => o.onReplay(),
       previous: () => o.onPrevious(),
     });
+    const replay = this.buttons.get("replay")!;
+    // Not on touch, as on a Mapping screen.
+    replay.on("mouseover", (e) => {
+      if (!isTouch(e.e)) this.hoverReplay(true);
+    });
+    replay.on("mouseout", () => this.hoverReplay(false));
     this.canvas.requestRenderAll();
+    this.emitButtonLabels();
+  }
+
+  private hoverReplay(hovered: boolean) {
+    if (hovered === this.replayHovered) return;
+    this.replayHovered = hovered;
+    this.emitButtonLabels();
+  }
+
+  private emitButtonLabels() {
+    const box = this.buttons.get("replay")!.getBoundingRect();
+    const label = (this.o.buttonLabels ?? BUTTON_LABELS).replay;
+    this.o.onButtonLabels?.([{ key: "replay", label, left: box.left, top: box.top, w: box.width, h: box.height, hovered: this.replayHovered }]);
+  }
+
+  /** Does what a click on a button of `onButtonLabels` does, for the keyboard. */
+  press(key: string) {
+    if (key === "replay") this.o.onReplay();
   }
 
   private buttonPlaces(): ButtonPlaces {
     const { cs, o } = this;
     const size = cs.buttonSize;
+    const panel = barChartPanelLayout(cs);
     return {
       next: { size, at: { x: cs.centerRightSide, y: cs.h - size / 2 } },
-      replay: { size: size * 0.7, at: { x: cs.replayButtonX, y: cs.h - (size * 0.7) / 1.5 } },
+      replay: { size: panel.iconSize, at: panel.replay },
       ...(o.showPrevious ? { previous: { size, at: { x: cs.centerLeftSide, y: size / 2 } } } : {}),
     };
   }
@@ -84,6 +114,7 @@ export class BarChartCanvas {
       this.canvas.bringObjectToFront(icon);
     }
     this.canvas.requestRenderAll();
+    this.emitButtonLabels();
   }
 
   private drawAxes() {
@@ -96,7 +127,10 @@ export class BarChartCanvas {
     const text = (value: string, left: number, top: number, originX: "left" | "center" | "right", originY: "top" | "center" | "bottom", fontSize = 18) =>
       new FabricText(value, { left, top, originX, originY, fontSize, selectable: false, evented: false });
 
-    add(text(b.title, cs.mappingCenterX, ax.titleSpaceY / 2, "center", "center", 40));
+    const title = text(b.title, cs.mappingCenterX, ax.titleSpaceY / 2, "center", "center", 40);
+    // A long title would run over the icons at the top of the right panel (#368).
+    title.scale(Math.min(1, (cs.availableWidth * 0.96) / title.width));
+    add(title);
     add(this.axis(ax.w, 0), this.axis(ax.h, -90));
 
     this.bars.forEach((_, i) => {

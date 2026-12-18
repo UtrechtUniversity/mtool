@@ -1,4 +1,4 @@
-import { detectMediaType, mediaEntry, mediaFolder, mediaType, messageResponse } from "@mtool/schemas";
+import { detectMediaType, mediaEntry, mediaFolder, messageResponse, UNSUPPORTED_MEDIA_MESSAGE } from "@mtool/schemas";
 import { and, eq, ne, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { randomUUID } from "node:crypto";
@@ -93,12 +93,15 @@ export const mediaRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, config
         throw err;
       }
 
-      // The type the researcher chose wins, for files that may hold audio or video (e.g. .mp4).
-      const type = mediaType.safeParse(fields.type || (filename && detectMediaType(filename)?.type));
       const name = fields.name?.trim() ?? "";
-      if (!filename || filename.startsWith(".") || !type.success || !name) {
+      if (!filename || filename.startsWith(".") || !name) {
         await rm(tmp, { force: true });
-        return reply.code(400).send({ message: "File, name and type are required." });
+        return reply.code(400).send({ message: "File and name are required." });
+      }
+      const type = detectMediaType(filename);
+      if (!type) {
+        await rm(tmp, { force: true });
+        return reply.code(400).send({ message: UNSUPPORTED_MEDIA_MESSAGE });
       }
       const folderId = fields.folderId || null;
       if (folderId && !(await ownFolder(accountId, folderId))) {
@@ -108,7 +111,7 @@ export const mediaRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, config
       const [sameName] = await db
         .select({ id: media.id })
         .from(media)
-        .where(and(eq(media.accountId, accountId), eq(media.name, name), eq(media.type, type.data)));
+        .where(and(eq(media.accountId, accountId), eq(media.name, name), eq(media.type, type)));
       if (sameName) {
         await rm(tmp, { force: true });
         return reply.code(400).send({ message: "User media with given name and type has already been uploaded!" });
@@ -124,7 +127,7 @@ export const mediaRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, config
       const { size } = await stat(target);
       const [row] = await db
         .insert(media)
-        .values({ accountId, type: type.data, name, note: fields.note ?? "", filename, size, folderId })
+        .values({ accountId, type, name, note: fields.note ?? "", filename, size, folderId })
         .returning();
       return toEntry(row!);
     },

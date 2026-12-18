@@ -13,9 +13,9 @@ describe("studyCsv", () => {
     );
     expect(csv.split("\n")).toEqual([
       "User_ID,Total_Start,Total_Duration,Type,Start mapping screen,Duration mapping screen,From,To,Weight,Completed,From_Custom,To_Custom,Finished_At",
-      "b5c7e953,Wed Sep 21 08:15:03 UTC 2022,123.4,mapping1,Wed Sep 21 2022 10:15:10 GMT+0200,66.6,O,Y,3,yes,no,no,",
-      "b5c7e953,Wed Sep 21 08:15:03 UTC 2022,123.4,mapping1,Wed Sep 21 2022 10:15:10 GMT+0200,66.6,C,Y,2,yes,no,no,",
-      "b5c7e953,Wed Sep 21 08:15:03 UTC 2022,123.4,mapping1,Wed Sep 21 2022 10:15:10 GMT+0200,66.6,C,O,1,yes,no,no,",
+      "b5c7e953,Wed Sep 21 08:15:03 UTC 2022,123.4,mapping1,Wed Sep 21 08:15:10 UTC 2022,66.6,O,Y,3,yes,no,no,",
+      "b5c7e953,Wed Sep 21 08:15:03 UTC 2022,123.4,mapping1,Wed Sep 21 08:15:10 UTC 2022,66.6,C,Y,2,yes,no,no,",
+      "b5c7e953,Wed Sep 21 08:15:03 UTC 2022,123.4,mapping1,Wed Sep 21 08:15:10 UTC 2022,66.6,C,O,1,yes,no,no,",
       "",
     ]);
   });
@@ -124,6 +124,30 @@ describe("studyCsv", () => {
   it("writes when a submitted session was finished", () => {
     const csv = studyCsv([{ ...base, finishedAt: new Date("2022-09-21T08:17:06Z") }], null, true);
     expect(csv.split("\n")[1]).toBe("b5c7e953,Wed Sep 21 08:15:03 UTC 2022,,,,,,,,yes,,,Wed Sep 21 08:17:06 UTC 2022");
+  });
+
+  describe("the start of a screen (#371)", () => {
+    const startOf = (start: string) => studyCsv([{ ...base, barChartResult: { start, duration: 1, bars: [[1, 2]] } }], null, true).split("\n")[1]!.split(",")[4];
+
+    it.each([
+      ["Wed Sep 21 2022 10:15:10 GMT+0200 (Central European Summer Time)", "Wed Sep 21 08:15:10 UTC 2022"],
+      ["Wed Sep 21 2022 10:15:10 GMT+0200 (Midden-Europese zomertijd)", "Wed Sep 21 08:15:10 UTC 2022"],
+      ["Wed Sep 21 2022 11:15:10 GMT+0300 (GMT+03:00)", "Wed Sep 21 08:15:10 UTC 2022"],
+      ["Wed Sep 21 2022 13:45:10 GMT+0530 (India Standard Time)", "Wed Sep 21 08:15:10 UTC 2022"],
+      ["Sat Dec 31 2022 21:30:00 GMT-0500 (Eastern Standard Time)", "Sun Jan 01 02:30:00 UTC 2023"],
+      ["Wed Sep 21 2022 08:15:10 GMT+0000 (Greenwich Mean Time)", "Wed Sep 21 08:15:10 UTC 2022"],
+      ["Wed, 21 Sep 2022 08:15:10 GMT", "Wed Sep 21 08:15:10 UTC 2022"],
+      ["2022-09-21T08:15:10.123Z", "Wed Sep 21 08:15:10 UTC 2022"],
+    ])("writes %s in UTC", (stored, exported) => {
+      expect(startOf(stored)).toBe(exported);
+    });
+
+    it.each(["Wed Sep 21 2022 10:15:10", "2022-09-21T10:15:10", "2022-09-21", "09-21-2022", "Wed Sep 21 2022 10:15:10 CEST", "Wed Foo 99 2022 10:15:10 GMT+0200", "s", ""])(
+      "leaves %j as it is, without a known time zone or date",
+      (stored) => {
+        expect(startOf(stored)).toBe(stored);
+      },
+    );
   });
 
   it("keeps a session whose saved screens have no arrows yet", () => {

@@ -213,9 +213,34 @@ describe.runIf(process.env.DATABASE_URL)("studies and participant sessions", () 
     for (const text of [saved.consentText, saved.introduction.message, saved.thankYou.message, saved.mapping1.reminder]) expect(text).toBe("<p>Hi<a>link</a></p>");
 
     const empty = validSettings();
-    empty.introduction.message = "<script>alert(1)</script>";
+    empty.mapping1 = { ...empty.mapping1!, instruction: "text", instructionText: "<script>alert(1)</script>" };
     const res = await inject({ method: "PUT", url: `/api/studies/${study.id}`, payload: { settings: empty }, headers: { cookie } });
     expect(res.statusCode).toBe(400);
+  });
+
+  it("keeps the instruction audio of a duplicated study, also when it was saved before the setting (#354)", async () => {
+    const { cookie } = await loggedIn(t);
+    const before = validSettings({ topic: "Before" });
+    delete before.instructionAudio;
+    for (const settings of [before, validSettings({ topic: "Off", instructionAudio: false }), validSettings({ topic: "On", instructionAudio: true })]) {
+      const study = await createStudy(cookie, settings);
+      const copy = (await inject({ method: "POST", url: `/api/studies/${study.id}/duplicate`, headers: { cookie } })).json();
+      expect(copy.settings.instructionAudio).toBe(settings.instructionAudio);
+    }
+  });
+
+  it("saves a study without a welcome and end of study message, and gives participants none (#349)", async () => {
+    const { cookie } = await loggedIn(t);
+    const settings = validSettings();
+    settings.introduction.message = "";
+    settings.thankYou.message = "<p></p>";
+    const study = await createStudy(cookie, settings);
+    const opened = await inject({ method: "GET", url: `/api/studies/${study.id}`, headers: { cookie } });
+    const saved = await inject({ method: "PUT", url: `/api/studies/${study.id}`, payload: { settings: opened.json().settings }, headers: { cookie } });
+    expect(saved.statusCode).toBe(200);
+    const participant = await inject({ method: "GET", url: `/api/session-data?study-id=${study.id}` });
+    expect(participant.statusCode).toBe(200);
+    expect(participant.json()).toMatchObject({ welcome: "", thanks: "<p></p>" });
   });
 
   it("opens and saves a study with the Task reminder button text of #205, and no longer gives it to participants (#243)", async () => {

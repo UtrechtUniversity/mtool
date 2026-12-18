@@ -1,6 +1,6 @@
-import type { Study } from "@mtool/schemas";
+import { DEFAULT_MEDIA, type Study } from "@mtool/schemas";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { click, connect, createStudy, exportRows, layout, onScreen, place, studySettings, submit, waitForCanvas } from "./canvas";
+import { click, connect, createStudy, exportRows, layout, onScreen, place, publicFile, studySettings, submit, uploadMedia, waitForCanvas } from "./canvas";
 import { API, apiAccount, PARTICIPANT } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
@@ -99,6 +99,38 @@ test("a study downloaded to the device runs offline and its responses upload onc
   await page.reload();
   await expect(page.getByTestId("sync-status")).toContainText("all responses uploaded");
   await exportRows(request, id, (r) => expect(mappingRows(r)).toHaveLength(1));
+});
+
+test("the consent audio of a downloaded study plays offline (#366)", async ({ page, context, request, browserName }) => {
+  test.skip(browserName !== "chromium", "service worker offline emulation");
+  const { email, password } = await apiAccount(request);
+  const practice = { ...studySettings().practice, activated: false };
+  // An mp3, which the Chromium build of Playwright can play.
+  const consent = await uploadMedia(request, "consent sound", "audio", publicFile(DEFAULT_MEDIA.pathFailAudio));
+  const id = await createStudy(request, studySettings({ topic: "Study with consent audio", practice, consentText: "<p>I agree.</p>", consentAudio: { link: consent.link } }, 2));
+  await page.addInitScript(() => {
+    const w = window as unknown as { __playing: string[] };
+    w.__playing = [];
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      const src = new URL(this.src).pathname;
+      this.addEventListener("playing", () => w.__playing.push(src), { once: true });
+      return play.call(this);
+    };
+  });
+
+  await logIn(page, email, password);
+  const row = page.locator(`tr[data-study="${id}"]`);
+  await expect(page.getByText("The app is being saved on this device")).toBeHidden({ timeout: 30_000 });
+  await row.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(row.getByText(/^Downloaded /)).toBeVisible({ timeout: 60_000 });
+  await context.setOffline(true);
+  await page.reload();
+  await row.getByRole("link", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start" }).click();
+  await onScreen(page, "consent");
+  await page.getByRole("button", { name: "Sound" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __playing: string[] }).__playing)).toContain(consent.link);
 });
 
 test("a study that is not on the device shows a message instead of an error", async ({ page }) => {
@@ -211,7 +243,7 @@ test("a task reminder link saved without https:// shows as https:// in a downloa
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "mapping1");
-  const link = page.getByRole("dialog", { name: "Task reminder" }).getByRole("link", { name: "the background" });
+  const link = page.getByRole("dialog", { name: "Written task instruction" }).getByRole("link", { name: "the background" });
   await expect(link).toHaveAttribute("href", "https://www.example.org");
   await expect(link).toHaveAttribute("target", "_blank");
   const popup = page.waitForEvent("popup");

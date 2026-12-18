@@ -41,7 +41,7 @@ export function sanitizeStudySettings(s: StudySettings): StudySettings {
 }
 
 /**
- * Stores the current name of an uploaded fixed or start icon image where the study has none yet, so
+ * Stores the current name of an uploaded fixed icon image where the study has none yet, so
  * renaming the media later doesn't change what participants get and the export (#24).
  */
 export function withIconNames(s: StudySettings, imageNames: ReadonlyMap<string, string>): StudySettings {
@@ -49,7 +49,8 @@ export function withIconNames(s: StudySettings, imageNames: ReadonlyMap<string, 
     const name = imageNames.get(icon.image.link);
     return icon.name === undefined && name !== undefined ? { ...icon, name } : icon;
   };
-  const mapping = (m: Mapping | null) => m && { ...m, fixedIcon: named(m.fixedIcon), ...(m.startIcon && { startIcon: named(m.startIcon) }) };
+  const mapping = (m: Mapping | null) =>
+    m && { ...m, fixedIcon: named(m.fixedIcon), ...(m.startIcon && { startIcon: named(m.startIcon) }), ...(m.centerIcon && { centerIcon: named(m.centerIcon) }) };
   return { ...s, mapping1: mapping(s.mapping1), mapping2: mapping(s.mapping2) };
 }
 

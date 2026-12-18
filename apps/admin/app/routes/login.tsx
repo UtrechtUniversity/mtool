@@ -1,13 +1,14 @@
 import { Button } from "@mtool/ui/components/button";
 import { Separator } from "@mtool/ui/components/separator";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { AuthBox, LargeInput, largeButton } from "../components/auth-box";
-import { ApiError, api, errorMessage } from "../lib/api";
-import { currentAccount, setError, setMessage } from "../lib/store";
+import { ApiError, afterLogin, api, errorMessage } from "../lib/api";
+import { currentAccount, sessionExpired, setError, setMessage } from "../lib/store";
 
 export default function Login() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [notVerified, setNotVerified] = useState(false);
@@ -16,7 +17,8 @@ export default function Login() {
     e.preventDefault();
     try {
       currentAccount.set(await api.login(email, password));
-      navigate("/study/overview");
+      sessionExpired.set(false);
+      navigate(afterLogin(searchParams.get("redirect")));
     } catch (err) {
       setNotVerified(err instanceof ApiError && err.status === 400);
       setError(errorMessage(err, "That email and password combination is incorrect."));

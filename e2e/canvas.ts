@@ -1,4 +1,4 @@
-import { arrowSettings, axisSettings, canvasSettings, factorSettings, rightPanelLayout, type ArrowFlags, type FixedPosition, type MappingType, type XY } from "@mtool/mapping";
+import { arrowSettings, axisSettings, canvasSettings, factorSettings, fixedIconPlace, rightPanelLayout, type ArrowFlags, type FixedPosition, type MappingType, type XY } from "@mtool/mapping";
 import { DEFAULT_MEDIA, newStudy, type MediaEntry, type StudySettings } from "@mtool/schemas";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,14 +10,14 @@ import { API } from "./helpers";
 const FLAGS: ArrowFlags = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true };
 
 /** Positions on a canvas, computed with the same layout functions as the participant app. */
-export function layout(page: Page, mappingType: MappingType, nIcons: number, flags: ArrowFlags = FLAGS, fixed: FixedPosition = "right-center", customIcons = false) {
+export function layout(page: Page, mappingType: MappingType, nIcons: number, flags: ArrowFlags = FLAGS, fixed?: FixedPosition, customIcons = false) {
   const { width, height } = page.viewportSize()!;
   const cs = canvasSettings(width, height);
   const fs = factorSettings(cs, mappingType, nIcons, customIcons);
   const as = arrowSettings(cs, mappingType, flags);
   return {
     icon: (i: number) => fs.initialFactorPositions[i]!,
-    fixed: fs.fixedFactorPositions[fixed],
+    fixed: fixedIconPlace(fs, fixed),
     arrow: (weight: number) => as.positions[as.used.indexOf(weight)]!,
     arrowWeights: as.used,
     next: { x: cs.centerRightSide, y: cs.h - cs.buttonSize / 2 },
@@ -159,10 +159,12 @@ export async function createStudy(request: APIRequestContext, settings: StudySet
 
 export async function uploadMedia(request: APIRequestContext, name: string, type: "image" | "audio" | "video", file: string): Promise<MediaEntry> {
   const res = await request.post(`${API}/api/media`, {
-    multipart: { name, type, note: "", file: { name: path.basename(file), mimeType: "application/octet-stream", buffer: readFileSync(file) } },
+    multipart: { name, note: "", file: { name: path.basename(file), mimeType: "application/octet-stream", buffer: readFileSync(file) } },
   });
   expect(res.ok()).toBe(true);
-  return (await res.json()) as MediaEntry;
+  const entry = (await res.json()) as MediaEntry;
+  expect(entry.type).toBe(type);
+  return entry;
 }
 
 export const publicFile = (p: string) => path.resolve("apps/participant/public", p.replace(/^\//, ""));

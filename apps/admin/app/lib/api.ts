@@ -1,5 +1,6 @@
 import {
   account,
+  mailSender,
   mediaEntry,
   mediaFolder,
   practiceTaskEntry,
@@ -13,13 +14,16 @@ import {
   type StudySettings,
 } from "@mtool/schemas";
 import { z } from "zod";
-import { currentAccount } from "./store";
+import { currentAccount, expiries, sessionExpired } from "./store";
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The request found the login timed out; the "Session timed out" box says so, so the page doesn't repeat it (#438). */
+  readonly endedSession: boolean;
+  constructor(status: number, message: string, endedSession = false) {
     super(message);
     this.status = status;
+    this.endedSession = endedSession;
   }
 }
 
@@ -37,9 +41,14 @@ async function request(method: string, url: string, body?: unknown): Promise<unk
 
 function checked(status: number, data: unknown): unknown {
   if (status < 200 || status > 299) {
-    if (status === 401 && currentAccount.get()) currentAccount.set(null);
+    const endedSession = status === 401 && currentAccount.get() !== null;
+    if (endedSession) {
+      currentAccount.set(null);
+      sessionExpired.set(true);
+      expiries.set(expiries.get() + 1);
+    }
     const message = (data as { message?: unknown } | null)?.message;
-    throw new ApiError(status, typeof message === "string" ? message : `Request failed (${status})`);
+    throw new ApiError(status, typeof message === "string" ? message : `Request failed (${status})`, endedSession);
   }
   return data;
 }
@@ -80,6 +89,7 @@ export const api = {
   resendVerification: async (email: string, password: string) =>
     message.parse(await request("POST", "/api/resent-verification", { email, password })),
   resetRequest: async (email: string) => message.parse(await request("POST", "/api/reset-request", { email })),
+  mailSender: async () => mailSender.parse(await request("GET", "/api/mail-sender")).address,
   verify: async (id: string, token: string) => message.parse(await request("PUT", "/api/accounts/verify", { id, token })),
   resetPassword: async (id: string, token: string, password: string) =>
     message.parse(await request("PUT", "/api/accounts/reset-password", { id, token, password })),
@@ -115,9 +125,16 @@ export const api = {
   screenshotsLink: (id: string) => `/api/studies/${id}/screenshots.zip`,
 };
 
-export const errorMessage = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
+export const errorMessage = (err: unknown, fallback: string): string | null => (err instanceof ApiError ? (err.endedSession ? null : err.message) : fallback);
 
 /** Error message for a failed page load; a missing login is reported by the authenticated layout. */
 export function loadError(err: unknown, message: string): string | null {
   return err instanceof ApiError && err.status === 401 ? null : message;
+}
+
+export const loginLink = (path: string) => `/login?redirect=${encodeURIComponent(path)}`;
+
+/** Only a path within the app, so a crafted login link can't send the researcher to another site. */
+export function afterLogin(redirect: string | null): string {
+  return redirect?.startsWith("/") && !redirect.startsWith("//") && !redirect.startsWith("/\\") ? redirect : "/study/overview";
 }

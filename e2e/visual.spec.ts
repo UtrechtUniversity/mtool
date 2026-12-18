@@ -27,7 +27,7 @@ const barChart = {
 
 test("admin screens", async ({ page }) => {
   await page.goto(ADMIN);
-  await expect(page.getByRole("heading", { name: "Welcome" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "M-Tool: the Mental Model Mapping Tool" })).toBeVisible();
   await expect.soft(page).toHaveScreenshot("home.png", options);
 
   await page.goto(`${ADMIN}/login`);
@@ -72,7 +72,7 @@ test("participant screens", async ({ page }) => {
   test.setTimeout(60_000);
   await spyOnMedia(page);
   await apiAccount(page.request);
-  const s = studySettings({ consentText: "Do you agree to take part?" }, 16);
+  const s = studySettings({ instructionAudio: false, consentText: "Do you agree to take part?" }, 16);
   const id = await createStudy(page.request, s);
 
   await page.goto(`${PARTICIPANT}/studies/${id}?persist=false`);

@@ -7,15 +7,15 @@ describe("detectMediaType", () => {
   });
 
   it("reads the extension, in any case", () => {
-    expect(detectMediaType("Fish.PNG")).toEqual({ type: "image", ambiguous: false });
-    expect(detectMediaType("a.b.jpeg")).toEqual({ type: "image", ambiguous: false });
-    expect(detectMediaType("welcome.mp3")).toEqual({ type: "audio", ambiguous: false });
-    expect(detectMediaType("welcome.flac")).toEqual({ type: "audio", ambiguous: false });
-    expect(detectMediaType("food.m4a")).toEqual({ type: "audio", ambiguous: false });
+    expect(detectMediaType("Fish.PNG")).toBe("image");
+    expect(detectMediaType("a.b.jpeg")).toBe("image");
+    expect(detectMediaType("welcome.mp3")).toBe("audio");
+    expect(detectMediaType("welcome.flac")).toBe("audio");
+    expect(detectMediaType("food.m4a")).toBe("audio");
   });
 
-  it("marks containers for audio or video as ambiguous", () => {
-    expect(detectMediaType("intro.mp4")).toEqual({ type: "video", ambiguous: true });
+  it("takes an .mp4 as video", () => {
+    expect(detectMediaType("intro.mp4")).toBe("video");
   });
 
   it("returns null for unknown files", () => {

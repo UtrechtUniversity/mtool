@@ -1,6 +1,6 @@
 import { Button } from "@mtool/ui/components/button";
 import { useState } from "react";
-import { AuthBox, LargeInput, largeButton } from "../components/auth-box";
+import { AuthBox, LargeInput, MailNotice, largeButton } from "../components/auth-box";
 import { api } from "../lib/api";
 import { setError, setMessage } from "../lib/store";
 
@@ -23,6 +23,7 @@ export default function ResetRequest() {
       <form onSubmit={request}>
         <LargeInput label="Email address" placeholder="Your Email" autoComplete="email" value={email} onChange={setEmail} />
         <p>Reset instructions will be sent to your email address.</p>
+        <MailNotice />
         <Button type="submit" variant="info" className={largeButton}>
           Request password reset
         </Button>

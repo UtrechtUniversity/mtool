@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { barChartLayout, click, connect, createStudy, exportRows, layout, place, publicFile, studySettings, submit, uploadMedia, waitForCanvas } from "./canvas";
-import { ADMIN, apiAccount, PARTICIPANT } from "./helpers";
+import { ADMIN, apiAccount, buttonsInView, PARTICIPANT } from "./helpers";
 
 // A fake clock lets `click` skip the 300 ms an icon stays disabled instead of sleeping through it.
 test.beforeEach(({ page }) => page.clock.install());
@@ -64,6 +64,14 @@ test("a participant completes the study on a tablet by touch", async ({ page }) 
   await page.getByRole("button", { name: "Next" }).tap();
   await waitForCanvas(page, "barChartDrawing");
   const { ax, next } = barChartLayout(page, 2, 3);
+  const sound = page.getByRole("button", { name: "Sound" });
+  const soundBox = (await sound.boundingBox())!;
+  // The icons are at the top of the right panel (#368).
+  expect(soundBox.x).toBeGreaterThan((width * 7) / 8);
+  expect(soundBox.y + soundBox.height).toBeLessThan(height / 4);
+  const pressed = await sound.getAttribute("aria-pressed");
+  await sound.tap();
+  await expect(sound).toHaveAttribute("aria-pressed", pressed === "true" ? "false" : "true");
   await click(page, { x: ax.iconXCenters[1]!, y: ax.iconYCenters[0]! }, true);
   await click(page, next, true);
   await submit(page, true);
@@ -72,6 +80,46 @@ test("a participant completes the study on a tablet by touch", async ({ page }) 
   const rows = await exportRows(page.request, id, (r) => expect(r.filter((x) => x.includes(",barChart,"))).toHaveLength(2));
   expect(rows.filter((r) => r.includes(",mapping1,")).map((r) => r.split(",").slice(6, 9).join(","))).toEqual(["A,Y,-2"]);
   expect(rows.filter((r) => r.includes(",barChart,")).map((r) => r.split(",").slice(9, 11).join(","))).toEqual(["1,0", "2,1"]);
+});
+
+// Playwright can't drag a finger in WebKit; putting an icon back by dragging it is tested on the Android tablet in drag.spec.ts.
+test("a tap on an icon and then on the left panel puts it back without its arrows, on a Mapping screen and in the Practice task (#356)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings());
+  const { width, height } = page.viewportSize()!;
+  await page.goto(`${PARTICIPANT}/studies/${id}?persist=false`);
+  await page.getByRole("button", { name: "Start" }).tap();
+  await page.getByRole("button", { name: "Next" }).tap();
+  await waitForCanvas(page, "practiceMapping");
+
+  // The Practice task is only solved when the fifth icon is back in the left panel (#294).
+  const p = layout(page, "practiceMapping", 5);
+  const at = (fx: number, fy: number) => ({ x: width * fx, y: height * fy });
+  const panel = { x: p.cs.leftSideWidth / 2, y: height - 20 };
+  const [work, money, food, sleep, friends] = [at(0.33, 0.62), at(0.5, 0.62), at(0.6, 0.45), at(0.55, 0.85), at(0.35, 0.35)] as const;
+  for (const [i, spot] of [work, food, money, sleep, friends].entries()) await place(page, p.icon(i), spot, true);
+  await connect(page, p.arrow(3), food, p.fixed, true);
+  await connect(page, p.arrow(2), work, money, true);
+  await connect(page, p.arrow(2), money, p.fixed, true);
+  await connect(page, p.arrow(1), sleep, p.fixed, true);
+  await connect(page, p.arrow(1), friends, money, true);
+  await place(page, friends, panel, true);
+  await click(page, p.next, true);
+
+  await page.getByRole("button", { name: "Next" }).tap();
+  await waitForCanvas(page, "mapping1");
+  const m = layout(page, "mapping1", 3);
+  const a = at(0.4, 0.3);
+  const b = at(0.4, 0.7);
+  await place(page, m.icon(0), a, true);
+  await place(page, m.icon(1), b, true);
+  await connect(page, m.arrow(2), a, m.fixed, true);
+  await connect(page, m.arrow(1), b, m.fixed, true);
+  await place(page, a, panel, true);
+  await place(page, m.icon(0), a, true);
+  await connect(page, m.arrow(-1), a, b, true);
+  const rows = await exportRows(page.request, id, (r) => expect(r.filter((x) => x.includes(",mapping1,"))).toHaveLength(2));
+  expect(rows.filter((r) => r.includes(",mapping1,")).map((r) => r.split(",").slice(6, 9).join(","))).toEqual(["B,Y,1", "A,B,-1"]);
 });
 
 test("the instruction video and its controls fit the tablet screen in landscape and portrait (#199)", async ({ page }) => {
@@ -160,5 +208,38 @@ test("on a tablet, a column in Media and Study overview gets wider by dragging t
     await separator.dispatchEvent("pointerup", { ...at(170), buttons: 0 });
     expect((await header.boundingBox())!.width).toBeCloseTo(before + 170, 0);
     await expect(header).not.toHaveAttribute("aria-sort");
+  }
+});
+
+test("on a tablet, the action buttons in Media and Study overview stay in view when another column is made wider (#358)", async ({ page }) => {
+  await apiAccount(page.request);
+  await uploadMedia(page.request, "food icon", "image", publicFile("/participant/images/food.png"));
+  await createStudy(page.request, studySettings({ topic: "Fish stock drivers" }));
+  for (const viewport of [page.viewportSize()!, { width: 810, height: 1080 }]) {
+    await page.setViewportSize(viewport);
+    for (const [url, label, column, buttons] of [
+      [`${ADMIN}/media/overview`, "Media Overview", "File name", 4],
+      [`${ADMIN}/study/overview`, "Study Overview", "Name", 5],
+    ] as const) {
+      await page.goto(url);
+      const table = page.getByRole("table", { name: label });
+      const separator = table.getByRole("columnheader", { name: column, exact: true }).locator("[data-resize]");
+      const box = (await separator.boundingBox())!;
+      const at = (dx: number) => ({ pointerId: 2, pointerType: "touch", isPrimary: true, button: 0, buttons: 1, clientX: box.x + dx, clientY: box.y + box.height / 2 });
+      await separator.dispatchEvent("pointerdown", at(0));
+      await separator.dispatchEvent("pointermove", at(400));
+      await separator.dispatchEvent("pointerup", { ...at(400), buttons: 0 });
+
+      for (const part of [0, 1]) {
+        const overflow = await table.evaluate((el, part) => {
+          const container = el.parentElement!;
+          const overflow = container.scrollWidth - container.clientWidth;
+          container.scrollLeft = overflow * part;
+          return overflow;
+        }, part);
+        expect(overflow).toBeGreaterThan(300);
+        expect(await buttonsInView(table)).toEqual(Array(buttons).fill(true));
+      }
+    }
   }
 });

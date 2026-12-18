@@ -33,6 +33,10 @@ function participantMapping(m: Mapping | null, imageNames: ImageNames): Particip
     startIconName: m.startIcon ? (m.startIcon.name ?? imageNames.get(m.startIcon.image.link) ?? "") : "",
     startIconPosition: m.startIcon?.position ?? "left-center",
     startIconMovable: m.startIcon?.movable ?? false,
+    centerIcon: m.centerIcon?.image.link ?? "",
+    centerIconName: m.centerIcon ? (m.centerIcon.name ?? imageNames.get(m.centerIcon.image.link) ?? "") : "",
+    centerIconPosition: m.centerIcon?.position ?? "center",
+    centerIconMovable: m.centerIcon?.movable ?? false,
     directionCheck: m.directionCheck ?? false,
     randomizedIcons: m.randomizedIcons ?? false,
   };
@@ -104,6 +108,8 @@ export function toParticipantStudy(id: string, s: StudySettings, imageNames: Ima
     introduction: instructionOf(s.introduction),
     instructionAudio: s.instructionAudio ?? false,
     welcomeAudio: s.introduction.audio.link,
+    // Left out rather than empty, so studies already on a device don't count as changed (#366).
+    consentAudio: s.consentAudio?.link,
     thankYouAudio: s.thankYou.audio.link,
   };
 }

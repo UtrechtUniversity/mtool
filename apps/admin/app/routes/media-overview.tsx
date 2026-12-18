@@ -331,6 +331,7 @@ export default function MediaOverview({ loaderData }: Route.ComponentProps) {
                   name: "",
                   // One column for the four buttons, so File name and Name keep the most room next to the folders (#201).
                   width: "160px",
+                  pinned: true,
                   cell: (m) => (
                     <div className="flex">
                       <Button type="button" variant="ghost" size="icon-sm" aria-label={`Preview ${m.name}`} onClick={() => setPreview(m)}>

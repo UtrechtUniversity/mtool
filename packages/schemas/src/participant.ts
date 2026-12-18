@@ -32,6 +32,11 @@ export const participantMapping = z.object({
   startIconName: z.string().optional(),
   startIconPosition: fixedIconPosition.optional(),
   startIconMovable: z.boolean().optional(),
+  // The center icon (#365): "" for none. Optional because studies stored offline before it have none.
+  centerIcon: z.string().optional(),
+  centerIconName: z.string().optional(),
+  centerIconPosition: fixedIconPosition.optional(),
+  centerIconMovable: z.boolean().optional(),
   directionCheck: z.boolean().optional(),
   // Optional because studies stored offline before it have none.
   randomizedIcons: z.boolean().optional(),
@@ -70,7 +75,7 @@ export const participantPracticeTask = z.object({
   // "" when the task has no fixed icon.
   fixedIcon: z.string(),
   fixedIconName: z.string(),
-  // Absent: PRACTICE_FIXED_ICON_POSITION, for tasks saved before #270 and studies stored offline before it.
+  // Absent: at the right, at three quarters of the height (#347), for tasks saved before #270 and studies stored offline before it.
   fixedIconPosition: fixedIconPosition.optional(),
   positions: z.record(z.string(), z.object({ x: z.number(), y: z.number() })),
   solution: z.array(z.tuple([z.string(), z.string(), z.number().int()])),
@@ -124,6 +129,8 @@ export const participantStudy = z.object({
   // Optional because studies stored offline before #30 have none, which means off.
   instructionAudio: z.boolean().optional(),
   welcomeAudio: z.string(),
+  // Absent without consent audio, and in studies stored offline before #366.
+  consentAudio: z.string().optional(),
   thankYouAudio: z.string(),
 });
 export type ParticipantStudy = z.infer<typeof participantStudy>;
@@ -138,7 +145,7 @@ export const connection = z.tuple([z.string(), z.string(), z.number().int()]);
 export const mappingLayout = z.object({
   width: z.number().positive(),
   height: z.number().positive(),
-  icons: z.array(z.object({ name: z.string(), fixed: z.boolean(), start: z.boolean().optional(), custom: z.boolean().optional(), placed: z.boolean().optional(), x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive() })).max(1000),
+  icons: z.array(z.object({ name: z.string(), fixed: z.boolean(), start: z.boolean().optional(), center: z.boolean().optional(), custom: z.boolean().optional(), placed: z.boolean().optional(), x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive() })).max(1000),
 });
 export type MappingLayout = z.infer<typeof mappingLayout>;
 export const mappingResult = z.object({

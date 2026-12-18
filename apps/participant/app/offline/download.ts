@@ -6,7 +6,7 @@ import { isInstalledApp } from "./install";
 
 /** All media a participant can be shown in the study, in the order of the screens. */
 export function studyMedia(s: ParticipantStudy): string[] {
-  const links = [s.introductionVideo, s.welcomeAudio, s.thankYouAudio];
+  const links = [s.introductionVideo, s.welcomeAudio, s.consentAudio ?? "", s.thankYouAudio];
   if (s.practice.activated) {
     links.push(s.practice.audio, s.practice.failAudio);
     const task = s.practice.task;
@@ -20,7 +20,7 @@ export function studyMedia(s: ParticipantStudy): string[] {
   }
   for (const m of [s.mapping1, s.mapping2]) {
     if (!m) continue;
-    links.push(m.audio, m.video, m.fixedIcon, m.startIcon ?? "");
+    links.push(m.audio, m.video, m.fixedIcon, m.startIcon ?? "", m.centerIcon ?? "");
     if (m.directionCheck) links.push(DEFAULT_MEDIA.connectionFailAudio, DEFAULT_MEDIA.pathFailAudio);
     for (const icon of m.icons) links.push(icon.image, icon.audio);
   }
@@ -36,7 +36,7 @@ export function studyImages(s: ParticipantStudy): string[] {
     if (task) links.push(task.fixedIcon, ...task.icons.map((icon) => icon.image));
     else links.push(PRACTICE_FIXED_ICON, PRACTICE_SOLUTION_IMAGE, ...PRACTICE_ICONS.map((icon) => icon.image));
   }
-  for (const m of [s.mapping1, s.mapping2]) if (m) links.push(m.fixedIcon, m.startIcon ?? "", ...m.icons.map((icon) => icon.image));
+  for (const m of [s.mapping1, s.mapping2]) if (m) links.push(m.fixedIcon, m.startIcon ?? "", m.centerIcon ?? "", ...m.icons.map((icon) => icon.image));
   if (s.barChart) links.push(s.barChart.image);
   return [...new Set(links.filter((l) => l.trim() !== ""))];
 }

@@ -13,7 +13,7 @@ describe.runIf(process.env.DATABASE_URL)("accounts", () => {
     await conn.close();
   });
   const inject = t.app.inject.bind(t.app);
-  const lastLink = () => t.mailer.sent.at(-1)!.text.split(" ").at(-1)!;
+  const lastLink = () => t.mailer.sent.at(-1)!.text.match(/https?:\/\/\S+/)![0];
   const idAndToken = (link: string) => link.split("/").slice(-2) as [string, string];
 
   it("registers, refuses login until verified, then logs in", async () => {
@@ -59,6 +59,19 @@ describe.runIf(process.env.DATABASE_URL)("accounts", () => {
     expect(t.mailer.sent).toHaveLength(count + 1);
   });
 
+  it("keeps a verification link for 24 hours and a reset link for 2", async () => {
+    const email = uniqueEmail();
+    await inject({ method: "POST", url: "/api/accounts", payload: { email, password: "12345678" } });
+    const hoursLeft = async () => {
+      const [, token] = idAndToken(lastLink());
+      const [row] = await conn.db.select().from(accountTokens).where(eq(accountTokens.tokenHash, hashToken(token)));
+      return Math.round((row!.expiresAt.getTime() - Date.now()) / 3600_000);
+    };
+    expect(await hoursLeft()).toBe(24);
+    await inject({ method: "POST", url: "/api/reset-request", payload: { email } });
+    expect(await hoursLeft()).toBe(2);
+  });
+
   it("resets the password with the emailed link and ends existing logins", async () => {
     const { email, cookie } = await loggedIn(t);
     expect((await inject({ method: "POST", url: "/api/reset-request", payload: { email } })).statusCode).toBe(200);
@@ -69,6 +82,17 @@ describe.runIf(process.env.DATABASE_URL)("accounts", () => {
     expect((await inject({ method: "GET", url: "/api/me", headers: { cookie } })).statusCode).toBe(401);
     expect((await inject({ method: "POST", url: "/api/login", payload: { email, password: "new-password" } })).statusCode).toBe(200);
     expect((await inject({ method: "POST", url: "/api/reset-request", payload: { email: uniqueEmail() } })).statusCode).toBe(400);
+  });
+
+  it("tells the address the account emails come from", async () => {
+    for (const [from, address] of [
+      ["M-Tool <noreply@example.org>", "noreply@example.org"],
+      ["noreply@example.org", "noreply@example.org"],
+    ]) {
+      const other = testApp(conn.db, { MAIL_FROM: from });
+      expect((await other.app.inject({ method: "GET", url: "/api/mail-sender" })).json()).toEqual({ address });
+      await other.app.close();
+    }
   });
 
   it("logs out and cancels the account", async () => {

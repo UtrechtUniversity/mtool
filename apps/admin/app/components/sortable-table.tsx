@@ -10,10 +10,19 @@ export interface Column<T> {
   cell?: (row: T) => ReactNode;
   sortable?: boolean;
   width?: string;
+  /** For a column without `width`: the narrowest it gets, as the table scrolls sideways instead (#406). */
+  minWidth?: string;
+  /** Keeps the column in view at the right edge when the table is wider than its container (#358). */
+  pinned?: boolean;
 }
 
 // Cut off with "..." and shown in full on hover; a tablet can't hover, so there the text wraps instead (#232).
 const textCell = "truncate [@media(hover:none)]:py-2 [@media(hover:none)]:whitespace-normal [@media(hover:none)]:[overflow-wrap:anywhere]";
+
+// Opaque, as the other columns scroll underneath; the mix is the translucent hover colour of the row on the page background.
+// Not on a phone, where the buttons would cover almost all of the other columns (#406).
+const pinnedCell =
+  "sm:sticky right-0 z-10 bg-background transition-colors [tr:hover>&]:bg-[color-mix(in_srgb,var(--muted)_50%,var(--background))] [tr:has([aria-expanded=true])>&]:bg-[color-mix(in_srgb,var(--muted)_50%,var(--background))]";
 
 // Room for the sort arrow, so a column made as narrow as it goes still shows it after a sort.
 const SORT_ARROW = 16;
@@ -67,6 +76,8 @@ export function SortableTable<T>({
   // Null until the first resize, so the columns keep their default widths until then.
   const [widths, setWidths] = useState<number[] | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
+  // Without it, the columns without a width get narrower than their text and overlap in a narrow window (#406).
+  const tableMinWidth = columns.some((c) => c.minWidth) ? `calc(${columns.map((c) => c.width ?? c.minWidth ?? "0px").join(" + ")})` : undefined;
   const sorted = [...rows];
   const sortColumn = sort && columns[sort.index];
   if (sort && sortColumn?.value) {
@@ -121,7 +132,7 @@ export function SortableTable<T>({
       aria-label={label}
       className="table-fixed text-[13px] text-black/87"
       // Once resized, the table is as wide as its columns: wider scrolls, narrower leaves room on the right.
-      style={widths ? { width: widths.reduce((a, b) => a + b, 0) } : undefined}
+      style={widths ? { width: widths.reduce((a, b) => a + b, 0) } : tableMinWidth ? { minWidth: tableMinWidth } : undefined}
     >
       <TableHeader>
         <TableRow className="hover:bg-transparent">
@@ -129,7 +140,7 @@ export function SortableTable<T>({
             <TableHead
               key={index}
               style={widths ? { width: widths[index] } : c.width ? { width: c.width } : undefined}
-              className={cn("h-14 px-4 text-xs font-medium text-black/87", c.sortable && "cursor-pointer select-none", resizable && "relative")}
+              className={cn("h-14 px-4 text-xs font-medium text-black/87", c.sortable && "cursor-pointer select-none", resizable && "relative", c.pinned && "right-0 z-10 bg-background sm:sticky")}
               aria-sort={sort?.index === index ? (sort.asc ? "ascending" : "descending") : undefined}
               onClick={c.sortable ? () => setSort({ index, asc: sort?.index === index ? !sort.asc : true }) : undefined}
             >
@@ -161,7 +172,7 @@ export function SortableTable<T>({
         {sorted.map((row) => (
           <TableRow key={rowKey(row)} {...rowProps?.(row)}>
             {columns.map((c, index) => (
-              <TableCell key={index} className="h-12 px-4 py-0">
+              <TableCell key={index} className={cn("h-12 px-4 py-0", c.pinned && pinnedCell)}>
                 {c.cell ? c.cell(row) : <div className={textCell} title={c.value?.(row)}>{c.value?.(row)}</div>}
               </TableCell>
             ))}

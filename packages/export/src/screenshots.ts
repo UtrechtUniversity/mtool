@@ -38,6 +38,9 @@ export function fallbackLayout(mapping: ParticipantMapping, screen: MappingScree
   if (mapping.startIcon) {
     icons.push({ name: mapping.startIconName || fixedIconName(mapping.startIcon), fixed: true, start: true, ...fs.fixedFactorPositions[mapping.startIconPosition ?? "left-center"], ...size });
   }
+  if (mapping.centerIcon) {
+    icons.push({ name: mapping.centerIconName || fixedIconName(mapping.centerIcon), fixed: true, center: true, ...fs.fixedFactorPositions[mapping.centerIconPosition ?? "center"], ...size });
+  }
   return { width, height, icons };
 }
 
@@ -51,10 +54,19 @@ export interface ScreenshotInput {
 }
 
 /** Links of the images a screenshot of `mapping` can show. */
-export const screenshotImageLinks = (mapping: ParticipantMapping) => [...mapping.icons.map((i) => i.image), mapping.fixedIcon, mapping.startIcon ?? "", ...Object.values(BUTTON_IMAGES)].filter(Boolean);
+export const screenshotImageLinks = (mapping: ParticipantMapping) => [...mapping.icons.map((i) => i.image), mapping.fixedIcon, mapping.startIcon ?? "", mapping.centerIcon ?? "", ...Object.values(BUTTON_IMAGES)].filter(Boolean);
 
 export function screenshotSvg({ screen, mapping, result, arrows, image }: ScreenshotInput): string {
   const iconLinks = new Map(mapping.icons.map((i) => [i.name, i.image]));
+  // A fixed icon that was the end icon in the center before #365 is the center icon since, and its saved layout doesn't say so.
+  const fixedLinks = new Map<string, string>();
+  for (const [name, link] of [
+    [mapping.fixedIconName, mapping.fixedIcon],
+    [mapping.startIconName, mapping.startIcon ?? ""],
+    [mapping.centerIconName, mapping.centerIcon ?? ""],
+  ]) {
+    if (link) fixedLinks.set(name || fixedIconName(link), link);
+  }
   return mappingSvg({
     layout: result.layout ?? fallbackLayout(mapping, screen, result.connections),
     mappingType: screen,
@@ -62,7 +74,7 @@ export function screenshotSvg({ screen, mapping, result, arrows, image }: Screen
     connections: result.connections,
     showPrevious: true,
     iconImage: (icon) => {
-      const link = icon.start ? mapping.startIcon : icon.fixed ? mapping.fixedIcon : iconLinks.get(icon.name);
+      const link = icon.fixed ? (fixedLinks.get(icon.name) ?? (icon.start ? mapping.startIcon : icon.center ? mapping.centerIcon : mapping.fixedIcon)) : iconLinks.get(icon.name);
       return link ? image(link) : undefined;
     },
     buttonImages: Object.fromEntries(Object.entries(BUTTON_IMAGES).map(([name, link]) => [name, image(link)])),

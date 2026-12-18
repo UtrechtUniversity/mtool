@@ -1,5 +1,5 @@
-import { arrowSettings, canvasSettings, freeSpot, relativeToMappingArea, rightPanelLayout, type XY } from "@mtool/mapping";
-import { DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, DEFAULT_PRACTICE_FAIL_TEXT } from "@mtool/schemas";
+import { arrowSettings, barChartPanelLayout, canvasSettings, freeSpot, leftPanelDivider, relativeToMappingArea, rightPanelLayout, type XY } from "@mtool/mapping";
+import { DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, DEFAULT_PRACTICE_FAIL_TEXT, newBarChart } from "@mtool/schemas";
 import { expect, test, type Page } from "@playwright/test";
 import {
   barChartLayout,
@@ -24,6 +24,8 @@ import {
   waitForCanvas,
 } from "./canvas";
 import { API, apiAccount, PARTICIPANT } from "./helpers";
+
+const SOUND_BLOCKED = "Your browser turned the sound off. Click the sound button to turn it on.";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 test.describe.configure({ timeout: 120_000 });
@@ -84,7 +86,7 @@ test("the practice fail audio is downloaded before a wrong answer", async ({ pag
       return play.call(this);
     };
   });
-  const id = await createStudy(page.request, studySettings());
+  const id = await createStudy(page.request, studySettings({ instructionAudio: false }));
   const download = page.waitForResponse((r) => decodeURIComponent(r.url()).endsWith(DEFAULT_MEDIA.practiceFailAudio));
   await page.goto(`${PARTICIPANT}/studies/${id}`);
   expect((await download).ok()).toBe(true);
@@ -225,7 +227,7 @@ test("the task reminder is an icon next to replay, as large as it, above questio
   s.mapping1!.reminder = "<p>Connect the icons.</p>";
   const id = await createStudy(page.request, s);
   const tooltip = page.locator('[role="tooltip"]:not([data-state="closed"])');
-  const popup = page.getByRole("dialog", { name: "Task reminder" });
+  const popup = page.getByRole("dialog", { name: "Written task instruction" });
   for (const size of [{ width: 1024, height: 768 }, { width: 1920, height: 1080 }, { width: 1920, height: 600 }, { width: 1280, height: 600 }, { width: 1280, height: 720 }]) {
     await page.setViewportSize(size);
     await page.goto(`${PARTICIPANT}/studies/${id}`);
@@ -237,7 +239,7 @@ test("the task reminder is an icon next to replay, as large as it, above questio
 
     const cs = canvasSettings(size.width, size.height);
     const panel = rightPanelLayout(cs, true);
-    const box = (await page.getByRole("button", { name: "Task reminder" }).boundingBox())!;
+    const box = (await page.getByRole("button", { name: "View written instructions" }).boundingBox())!;
     // In the right column of the first row, level with replay and as large as it.
     expect(Math.abs(box.x + box.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(box.y + box.height / 2 - panel.replay.y)).toBeLessThanOrEqual(1);
@@ -250,21 +252,21 @@ test("the task reminder is an icon next to replay, as large as it, above questio
       expect(await pixelBox(page, "mapping1", { left: panel.question.x - half, top: panel.question.y - half, right: panel.question.x + half, bottom: panel.question.y + half }, "ink")).not.toBeNull();
     }).toPass();
     expect(panel.question.x).toBe(panel.replay.x);
-    for (const [name, p] of [["Question", panel.question], ["Task reminder", panel.reminder!]] as const) {
+    for (const [name, p] of [["Play audio for an icon", panel.question], ["View written instructions", panel.reminder!]] as const) {
       await page.mouse.move(p.x, p.y);
       await expect(tooltip).toHaveText(name);
       await page.mouse.move(size.width / 2, size.height / 2);
       await expect(tooltip).toHaveCount(0);
     }
     // A click on the icon opens the reminder again.
-    await page.getByRole("button", { name: "Task reminder" }).click();
+    await page.getByRole("button", { name: "View written instructions" }).click();
     await expect(popup).toContainText("Connect the icons.");
     await popup.getByRole("button", { name: "Close" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
   }
 
   // The button moves with the canvas when the window is resized, without an animation that makes it lag behind.
-  const transition = await page.getByRole("button", { name: "Task reminder" }).evaluate((el) => getComputedStyle(el).transitionProperty);
+  const transition = await page.getByRole("button", { name: "View written instructions" }).evaluate((el) => getComputedStyle(el).transitionProperty);
   for (const property of ["all", "left", "top", "width", "height"]) expect(transition.split(/,\s*/)).not.toContain(property);
 
   // The replay and question buttons, the bin and the arrow buttons work at their new places.
@@ -298,7 +300,7 @@ test("a Mapping screen without a task reminder starts the right panel with repla
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByRole("button", { name: "Next" }).click();
     await waitForCanvas(page, "mapping1");
-    await expect(page.getByRole("button", { name: "Task reminder" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "View written instructions" })).toHaveCount(0);
 
     const cs = canvasSettings(size.width, size.height);
     const panel = rightPanelLayout(cs);
@@ -312,7 +314,7 @@ test("a Mapping screen without a task reminder starts the right panel with repla
       expect(top!.top).toBeLessThan(panel.replay.y);
       for (const p of [panel.replay, panel.question]) expect(await pixelBox(page, "mapping1", around(p), "ink")).not.toBeNull();
     }).toPass();
-    for (const [name, p] of [["Replay", panel.replay], ["Question", panel.question]] as const) {
+    for (const [name, p] of [["Replay audio instructions", panel.replay], ["Play audio for an icon", panel.question]] as const) {
       await page.mouse.move(p.x, p.y);
       await expect(tooltip).toHaveText(name);
       await page.mouse.move(size.width / 2, size.height / 2);
@@ -321,7 +323,7 @@ test("a Mapping screen without a task reminder starts the right panel with repla
   }
 });
 
-test("the soft border of the right panel is drawn across the panel where the layout puts it (#205, #230)", async ({ page }) => {
+test("the soft borders of the panels, also next to the hands, are drawn across the panel where the layout puts them (#205, #230, #399)", async ({ page }) => {
   await apiAccount(page.request);
   const s = studySettings({ practice: { ...studySettings().practice, activated: false } }, 2);
   const plain = await createStudy(page.request, s);
@@ -331,26 +333,28 @@ test("the soft border of the right panel is drawn across the panel where the lay
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByRole("button", { name: "Next" }).click();
     await waitForCanvas(page, "mapping1");
-    const { divider } = rightPanelLayout(canvasSettings(1280, 720), reminder);
+    const cs = canvasSettings(1280, 720);
+    const { divider: functions, handDivider } = rightPanelLayout(cs, reminder);
     // Per row around the border: how much of the panel's width has the border's grey rather than the panel's.
-    await expect(async () => {
-      const rows = await page.locator('[data-screen="mapping1"] canvas.lower-canvas').evaluate((el: HTMLCanvasElement, d) => {
-        const scale = el.width / el.clientWidth;
-        const ctx = el.getContext("2d")!;
-        return Array.from({ length: 11 }, (_, i) => {
-          const y = Math.round((d.top - 5 + i) * scale);
-          const { data } = ctx.getImageData(Math.round(d.left * scale), y, Math.round(d.width * scale), 1);
-          let border = 0;
-          for (let x = 0; x < data.length; x += 4) if (data[x]! < 225 && data[x]! > 180 && data[x] === data[x + 1] && data[x] === data[x + 2]) border++;
-          return { y: y / scale, share: border / (data.length / 4) };
-        });
-      }, divider);
-      const drawn = rows.filter((r) => r.share > 0.9);
-      expect(drawn.length, JSON.stringify(rows)).toBeGreaterThanOrEqual(1);
-      expect(drawn.length).toBeLessThanOrEqual(2);
-      for (const r of drawn) expect(Math.abs(r.y - divider.top)).toBeLessThanOrEqual(1);
-      for (const r of rows.filter((r) => Math.abs(r.y - divider.top) >= 3)) expect(r.share).toBeLessThan(0.1);
-    }).toPass();
+    for (const divider of [functions, handDivider, leftPanelDivider(cs)])
+      await expect(async () => {
+        const rows = await page.locator('[data-screen="mapping1"] canvas.lower-canvas').evaluate((el: HTMLCanvasElement, d) => {
+          const scale = el.width / el.clientWidth;
+          const ctx = el.getContext("2d")!;
+          return Array.from({ length: 11 }, (_, i) => {
+            const y = Math.round((d.top - 5 + i) * scale);
+            const { data } = ctx.getImageData(Math.round(d.left * scale), y, Math.round(d.width * scale), 1);
+            let border = 0;
+            for (let x = 0; x < data.length; x += 4) if (data[x]! < 225 && data[x]! > 180 && data[x] === data[x + 1] && data[x] === data[x + 2]) border++;
+            return { y: y / scale, share: border / (data.length / 4) };
+          });
+        }, divider);
+        const drawn = rows.filter((r) => r.share > 0.9);
+        expect(drawn.length, JSON.stringify(rows)).toBeGreaterThanOrEqual(1);
+        expect(drawn.length).toBeLessThanOrEqual(2);
+        for (const r of drawn) expect(Math.abs(r.y - divider.top)).toBeLessThanOrEqual(1);
+        for (const r of rows.filter((r) => Math.abs(r.y - divider.top) >= 3)) expect(r.share).toBeLessThan(0.1);
+      }).toPass();
   }
 });
 
@@ -577,6 +581,23 @@ test("the new concept form appears only once the icons are in place", async ({ p
   release();
   await waitForCanvas(page, "mapping1");
   await expect(page.getByLabel("Create New Concept")).toBeVisible();
+});
+
+test("on a phone held horizontally the new concept form stays in its row, above the icons (#406)", async ({ page }) => {
+  await page.setViewportSize({ width: 734, height: 343 });
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings({ practice: { ...studySettings().practice, activated: false }, customIcons: true }, 16));
+  await page.goto(`${PARTICIPANT}/studies/${id}?persist=false`);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "mapping1");
+
+  const form = (await page.locator(".new-concept").boundingBox())!;
+  for (const field of [page.getByLabel("Create New Concept"), page.getByRole("button", { name: "Add concept" })]) {
+    const box = (await field.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(form.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(form.y + form.height);
+  }
 });
 
 test("participants add, connect, move and delete their own concepts, which are marked in the export", async ({ page }) => {
@@ -852,7 +873,7 @@ test("a link without https:// in a task reminder shows as https:// and opens the
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByRole("button", { name: "Next" }).click();
     await waitForCanvas(page, "mapping1");
-    const link = page.getByRole("dialog", { name: "Task reminder" }).getByRole("link", { name: "the background" });
+    const link = page.getByRole("dialog", { name: "Written task instruction" }).getByRole("link", { name: "the background" });
     await expect(link).toHaveAttribute("href", "https://www.example.org");
     await expect(link).toHaveAttribute("target", "_blank");
     return link;
@@ -874,10 +895,10 @@ test("a link without https:// in a task reminder shows as https:// and opens the
   await reminderLink();
 });
 
-test("instruction audio is off by default; the participant's sound button turns it on for the rest of the session", async ({ page }) => {
+test("instruction audio is off in a study that doesn't play it automatically; the participant's sound button turns it on for the rest of the session", async ({ page }) => {
   await spyOnMedia(page);
   await apiAccount(page.request);
-  const id = await createStudy(page.request, studySettings());
+  const id = await createStudy(page.request, studySettings({ instructionAudio: false }));
   await page.goto(`${PARTICIPANT}/studies/${id}`);
   const sound = page.getByRole("button", { name: "Sound" });
   await expect(sound).toHaveAttribute("aria-pressed", "false");
@@ -902,6 +923,73 @@ test("instruction audio is off by default; the participant's sound button turns 
   await page.reload();
   await waitForCanvas(page, "practiceMapping");
   expect(await played(page)).toEqual([]);
+});
+
+test("the consent audio plays on the consent page, following the instruction audio setting and the sound button (#366)", async ({ page }) => {
+  await spyOnMedia(page);
+  await apiAccount(page.request);
+  const consent = await uploadMedia(page.request, "consent sound", "audio", publicFile(DEFAULT_MEDIA.thankYouAudio));
+  const s = studySettings({ consentText: "<p>Do you agree to take part?</p>", consentAudio: { link: consent.link } });
+  const automatic = await createStudy(page.request, { ...s, topic: "Automatic", instructionAudio: true });
+  const byHand = await createStudy(page.request, { ...s, topic: "By hand", instructionAudio: false });
+  const sound = page.getByRole("button", { name: "Sound" });
+
+  await page.goto(`${PARTICIPANT}/studies/${automatic}`);
+  await expectPlayed(page, DEFAULT_MEDIA.introductionAudio);
+  expect(await played(page)).not.toContain(consent.link);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expectPlayed(page, consent.link);
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Accept" }).click();
+  await onScreen(page, "video");
+  await expectPlayed(page, DEFAULT_MEDIA.introductionVideo);
+  await page.getByRole("button", { name: "Previous" }).click();
+  await onScreen(page, "consent");
+  await expectPlayed(page, consent.link);
+
+  // Not automatic: the participant turns it on, and turning it on again plays it from the start.
+  await page.goto(`${PARTICIPANT}/studies/${byHand}`);
+  await page.getByRole("button", { name: "Start" }).click();
+  await onScreen(page, "consent");
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  expect(await played(page)).toEqual([]);
+  await sound.click();
+  await expectPlayed(page, consent.link);
+  await sound.click();
+  await sound.click();
+  expect(await played(page)).toEqual([consent.link, consent.link]);
+});
+
+test("when the browser blocks the consent audio after a reload, the sound button shows off and a tap plays it (#366)", async ({ page }) => {
+  await spyOnMedia(page, { blockFirst: true });
+  await apiAccount(page.request);
+  const consent = await uploadMedia(page.request, "consent sound", "audio", publicFile(DEFAULT_MEDIA.thankYouAudio));
+  const id = await createStudy(page.request, studySettings({ instructionAudio: true, consentText: "<p>Do you agree to take part?</p>", consentAudio: { link: consent.link } }));
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  await page.getByRole("button", { name: "Start" }).click();
+  await onScreen(page, "consent");
+  await page.reload();
+  await onScreen(page, "consent");
+  const sound = page.getByRole("button", { name: "Sound" });
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("status").filter({ hasText: SOUND_BLOCKED })).toBeVisible();
+  expect(await played(page)).toEqual([]);
+  await sound.click();
+  await expectPlayed(page, consent.link);
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(SOUND_BLOCKED)).toHaveCount(0);
+});
+
+test("without consent audio the consent page has no sound button and plays nothing (#366)", async ({ page }) => {
+  await spyOnMedia(page);
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings({ instructionAudio: true, consentText: "<p>Do you agree to take part?</p>" }));
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  await expectPlayed(page, DEFAULT_MEDIA.introductionAudio);
+  await page.getByRole("button", { name: "Start" }).click();
+  await onScreen(page, "consent");
+  await expect(page.getByRole("button", { name: "Sound" })).toHaveCount(0);
+  expect(await played(page)).toEqual([DEFAULT_MEDIA.introductionAudio]);
 });
 
 test("on the welcome page the sound button has room below it instead of sitting at the bottom edge", async ({ page }) => {
@@ -956,12 +1044,12 @@ test("the FAQ button is an icon next to question, below replay and the Task remi
     await page.getByRole("button", { name: "Next" }).click();
     await waitForCanvas(page, "mapping1");
     // The task reminder opens with the screen.
-    await page.getByRole("dialog", { name: "Task reminder" }).getByRole("button", { name: "Close" }).click();
+    await page.getByRole("dialog", { name: "Written task instruction" }).getByRole("button", { name: "Close" }).click();
     await page.clock.fastForward(1000);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const cs = canvasSettings(size.width, size.height);
     const panel = rightPanelLayout(cs, true, true);
-    const reminder = (await page.getByRole("button", { name: "Task reminder" }).boundingBox())!;
+    const reminder = (await page.getByRole("button", { name: "View written instructions" }).boundingBox())!;
     const faq = (await page.getByRole("button", { name: "FAQ", exact: true }).boundingBox())!;
     const sound = (await page.getByRole("button", { name: "Sound" }).boundingBox())!;
     for (const box of [reminder, faq, sound]) {
@@ -1055,7 +1143,7 @@ test("each button in the right panel shows its label on hover and is named by it
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "mapping1");
-  await page.getByRole("dialog", { name: "Task reminder" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("dialog", { name: "Written task instruction" }).getByRole("button", { name: "Close" }).click();
   await page.clock.fastForward(1000);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
@@ -1068,10 +1156,10 @@ test("each button in the right panel shows its label on hover and is named by it
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
   const buttons: [string, XY][] = [
-    ["Replay", panel.replay],
+    ["Replay audio instructions", panel.replay],
     ["Sound on/off", await centre("Sound on/off")],
-    ["Question", panel.question],
-    ["Task reminder", await centre("Task reminder")],
+    ["Play audio for an icon", panel.question],
+    ["View written instructions", await centre("View written instructions")],
     ["FAQ", await centre("FAQ")],
     ["Delete", panel.bin],
     ...as.used.map((w, i): [string, XY] => [w > 0 ? `Positive arrow, strength ${w}` : `Negative arrow, strength ${-w}`, as.positions[i]!]),
@@ -1101,12 +1189,12 @@ test("each button in the right panel shows its label on hover and is named by it
 
   // Escape closes the label of a hovered canvas button until the pointer leaves it.
   await page.mouse.move(panel.replay.x, panel.replay.y);
-  await expect(tooltip).toHaveText("Replay");
+  await expect(tooltip).toHaveText("Replay audio instructions");
   await page.keyboard.press("Escape");
   await expect(tooltip).toHaveCount(0);
   await page.mouse.move(600, 400);
   await page.mouse.move(panel.replay.x, panel.replay.y);
-  await expect(tooltip).toHaveText("Replay");
+  await expect(tooltip).toHaveText("Replay audio instructions");
   await page.mouse.move(600, 400);
 
   // From the keyboard, a button drawn on the canvas does what a click does.
@@ -1198,15 +1286,18 @@ for (const step of ["practiceMapping", "mapping1"] as const) {
 }
 
 test("after the browser blocked autoplay, replay plays the instructions and turns the sound on (#295)", async ({ page }) => {
-  await spyOnMedia(page, { blockFirst: true });
   await apiAccount(page.request);
   const id = await createStudy(page.request, studySettings({ instructionAudio: true, practice: { ...studySettings().practice, activated: false } }, 2));
   await page.goto(`${PARTICIPANT}/studies/${id}`);
-  const sound = page.getByRole("button", { name: "Sound" });
-  await expect(sound).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "mapping1");
+  // Blocked again after the reload, where no click on a button turns it back on (#432).
+  await spyOnMedia(page, { blockFirst: true });
+  await page.reload();
+  await waitForCanvas(page, "mapping1");
+  const sound = page.getByRole("button", { name: "Sound" });
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
   expect(await played(page)).not.toContain(DEFAULT_MEDIA.mappingAudio);
   await click(page, layout(page, "mapping1", 3).replay);
   await expectPlayed(page, DEFAULT_MEDIA.mappingAudio);
@@ -1245,7 +1336,7 @@ test("on a Mapping screen without instruction audio but with icon audio, the sou
 test("in a study without instruction audio, the question mark with an icon and replay play their audio and turn the sound on, as the participant didn't turn it off (#295)", async ({ page }) => {
   await spyOnMedia(page);
   await apiAccount(page.request);
-  const id = await createStudy(page.request, studySettings({ practice: { ...studySettings().practice, activated: false } }, 2));
+  const id = await createStudy(page.request, studySettings({ instructionAudio: false, practice: { ...studySettings().practice, activated: false } }, 2));
   await page.goto(`${PARTICIPANT}/studies/${id}`);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
@@ -1372,7 +1463,7 @@ test("the neutral and double-headed arrow buttons and the zoom buttons show thei
   };
 
   const icon = await hover(l.icon(0), "Fish stock");
-  expect((await hover(l.replay, "Replay")).look).toBe(icon.look);
+  expect((await hover(l.replay, "Replay audio instructions")).look).toBe(icon.look);
   for (const [name, weight] of [["Arrow", 1], ["Double-headed arrow", 0]] as const) {
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(1);
     const { look, box } = await hover(l.arrow(weight), name);
@@ -1406,6 +1497,7 @@ test("the participant sees the researcher's hover labels on the Practice task an
     replay: "Wiederholen",
     reminder: "Erinnerung",
     question: "Frage",
+    faq: "Häufige Fragen",
     sound: "Ton an/aus",
     bin: "",
     strongInfluence: "Starker Einfluss",
@@ -1431,26 +1523,28 @@ test("the participant sees the researcher's hover labels on the Practice task an
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "practiceMapping");
   await showsLabels(["Wiederholen", "Frage", "Ton an/aus", "Delete", "Starker Einfluss", "Medium influence", "Schwacher Einfluss"]);
-  await expect(page.getByRole("button", { name: "Replay", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Replay audio instructions", exact: true })).toHaveCount(0);
 
   const s = studySettings({ topic: "Mapping screens", practice: { ...studySettings().practice, activated: false }, buttonLabels }, 2);
-  s.mapping1 = { ...s.mapping1!, reminder: "<p>Draw what you think.</p>" };
+  s.mapping1 = { ...s.mapping1!, reminder: "<p>Draw what you think.</p>", faq: [{ question: "Can I remove an icon?", answer: "<p>Use the bin.</p>" }] };
   s.mapping2 = { ...s.mapping1, reminder: "" };
   const id = await createStudy(page.request, s);
   await page.goto(`${PARTICIPANT}/studies/${id}`);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "mapping1");
-  await page.getByRole("dialog", { name: "Task reminder" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("dialog", { name: "Written task instruction" }).getByRole("button", { name: "Close" }).click();
   await page.clock.fastForward(1000);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await showsLabels(["Wiederholen", "Erinnerung", "Frage", "Ton an/aus", "Delete", "Positiver Pfeil, Stärke 2", "Negativer Pfeil, Stärke 3", "Positive arrow, strength 1"]);
+  await showsLabels(["Wiederholen", "Erinnerung", "Frage", "Häufige Fragen", "Ton an/aus", "Delete", "Positiver Pfeil, Stärke 2", "Negativer Pfeil, Stärke 3", "Positive arrow, strength 1"]);
+  // Labels of arrows the study doesn't offer are kept in its settings, but no button has them (#350).
+  for (const name of ["Starker Einfluss", "Schwacher Einfluss"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
 
   await click(page, layout(page, "mapping1", 2).next);
   await expect(page.locator('[data-screen="video"]')).toBeVisible();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "mapping2");
-  await showsLabels(["Wiederholen", "Positiver Pfeil, Stärke 2", "Negativer Pfeil, Stärke 3"]);
+  await showsLabels(["Wiederholen", "Häufige Fragen", "Positiver Pfeil, Stärke 2", "Negativer Pfeil, Stärke 3"]);
 });
 
 test("with the preset on and autoplay blocked, the sound button shows off and a tap starts the audio", async ({ page }) => {
@@ -1460,10 +1554,85 @@ test("with the preset on and autoplay blocked, the sound button shows off and a 
   await page.goto(`${PARTICIPANT}/studies/${id}`);
   const sound = page.getByRole("button", { name: "Sound" });
   await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("status").filter({ hasText: SOUND_BLOCKED })).toBeVisible();
   expect(await played(page)).toEqual([]);
   await sound.click();
   await expectPlayed(page, DEFAULT_MEDIA.introductionAudio);
   await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(SOUND_BLOCKED)).toHaveCount(0);
+});
+
+test("after the browser blocked the welcome audio, Start turns the sound on and the next screens play their audio (#432)", async ({ page }) => {
+  await spyOnMedia(page, { blockFirst: true });
+  await apiAccount(page.request);
+  const consent = await uploadMedia(page.request, "consent sound", "audio", publicFile(DEFAULT_MEDIA.thankYouAudio));
+  const id = await createStudy(page.request, studySettings({ instructionAudio: true, consentText: "<p>Do you agree to take part?</p>", consentAudio: { link: consent.link } }));
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  const sound = page.getByRole("button", { name: "Sound" });
+  const message = page.getByRole("status").filter({ hasText: SOUND_BLOCKED });
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await expect(message).toBeVisible();
+  // Next to the sound button, at its height.
+  const button = (await sound.boundingBox())!;
+  const box = (await message.boundingBox())!;
+  expect(box.x).toBeGreaterThan(button.x + button.width);
+  expect(Math.abs(box.y + box.height / 2 - (button.y + button.height / 2))).toBeLessThan(2);
+
+  await page.getByRole("button", { name: "Start" }).click();
+  await onScreen(page, "consent");
+  await expectPlayed(page, consent.link);
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(message).toHaveCount(0);
+  await page.getByRole("button", { name: "Accept" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "practiceMapping");
+  await expectPlayed(page, DEFAULT_MEDIA.practiceAudio);
+});
+
+test("after the browser blocked a screen's audio, a click on a button that stays on the screen plays it (#432)", async ({ page }) => {
+  await apiAccount(page.request);
+  const base = studySettings({ instructionAudio: true, practice: { ...studySettings().practice, activated: false } }, 2);
+  const id = await createStudy(page.request, { ...base, mapping1: { ...base.mapping1!, reminder: "<p>Draw what you think.</p>" } });
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "mapping1");
+  await spyOnMedia(page, { blockFirst: true });
+  await page.reload();
+  await waitForCanvas(page, "mapping1");
+  // Hidden from screen readers while the Written task instruction is open, as the rest of the page.
+  const message = page.getByText(SOUND_BLOCKED);
+  await expect(message).toBeVisible();
+  // Left of the right panel, at the height of the sound button.
+  const sound = (await page.locator(".audio-toggle").boundingBox())!;
+  const box = (await message.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(layout(page, "mapping1", 2).cs.w - layout(page, "mapping1", 2).cs.rightSideWidth);
+  expect(Math.abs(box.y + box.height / 2 - (sound.y + sound.height / 2))).toBeLessThan(2);
+  expect(await played(page)).toEqual([]);
+
+  // The Written task instruction opens with the screen; its Close button is a button of the study too.
+  await page.getByRole("dialog", { name: "Written task instruction" }).getByRole("button", { name: "Close" }).click();
+  await expectPlayed(page, DEFAULT_MEDIA.mappingAudio);
+  await expect(page.getByRole("button", { name: "Sound" })).toHaveAttribute("aria-pressed", "true");
+  await expect(message).toHaveCount(0);
+});
+
+test("a participant who turned the sound off sees no message and the sound stays off after Start (#432)", async ({ page }) => {
+  await spyOnMedia(page);
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings({ instructionAudio: true }));
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  await expectPlayed(page, DEFAULT_MEDIA.introductionAudio);
+  const sound = page.getByRole("button", { name: "Sound" });
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText(SOUND_BLOCKED)).toHaveCount(0);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "practiceMapping");
+  expect(await played(page)).not.toContain(DEFAULT_MEDIA.practiceAudio);
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText(SOUND_BLOCKED)).toHaveCount(0);
 });
 
 test("an instruction step shows the researcher's text instead of the video, or is skipped", async ({ page }) => {
@@ -1609,10 +1778,85 @@ test("the bar chart plays its own video and audio, and an X label removes a sing
   expect(rows.filter((r) => r.includes(",barChart,")).map((r) => r.split(",").slice(9, 11).join(","))).toEqual(["1,0", "2,2"]);
 });
 
+test("the bar chart has replay and sound at the top of the right panel as a Mapping screen has, with their hover labels (#368)", async ({ page }) => {
+  await spyOnMedia(page);
+  await apiAccount(page.request);
+  const id = await createStudy(
+    page.request,
+    studySettings({
+      practice: { ...studySettings().practice, activated: false },
+      buttonLabels: { replay: "Wiederholen", sound: "Ton an/aus" },
+      barChart: {
+        ...newBarChart(),
+        title: "How do you think the fish stock in the North Sea developed over the years?",
+        xTitle: "Year",
+        xStart: 1,
+        xEnd: 3,
+        xStepSize: 1,
+        yTitle: "Fish",
+        yStart: 0,
+        yEnd: 3,
+        yStepSize: 1,
+      },
+    }),
+  );
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "mapping1");
+  const replay = page.getByRole("button", { name: "Wiederholen", exact: true });
+  const sound = page.getByRole("button", { name: "Ton an/aus", exact: true });
+  const onMapping = (await replay.boundingBox())!;
+  await click(page, layout(page, "mapping1", 3).next);
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "barChartDrawing");
+  const onBarChart = (await replay.boundingBox())!;
+  for (const side of ["x", "y", "width", "height"] as const) expect(onBarChart[side]).toBeCloseTo(onMapping[side], 1);
+
+  const tooltip = page.locator('[role="tooltip"]:not([data-state="closed"])');
+  for (const [width, height] of [[1280, 720], [1024, 768], [700, 600], [1920, 945]] as const) {
+    await page.setViewportSize({ width, height });
+    const cs = canvasSettings(width, height);
+    const panel = barChartPanelLayout(cs);
+    for (const [button, name, at] of [[replay, "Wiederholen", panel.replay], [sound, "Ton an/aus", panel.sound]] as const) {
+      await expect(async () => {
+        const box = (await button.boundingBox())!;
+        expect(Math.abs(box.x + box.width / 2 - at.x)).toBeLessThan(1);
+        expect(Math.abs(box.y + box.height / 2 - at.y)).toBeLessThan(1);
+        expect(Math.abs(box.width - panel.iconSize)).toBeLessThan(1);
+      }).toPass();
+      await page.mouse.move(at.x, at.y);
+      await expect(tooltip).toHaveText(name);
+      const label = (await tooltip.boundingBox())!;
+      expect(label.x).toBeGreaterThanOrEqual(cs.w - cs.rightSideWidth);
+      expect(label.x + label.width).toBeLessThanOrEqual(cs.w);
+      await page.mouse.move(width / 2, height / 2);
+      await expect(tooltip).toHaveCount(0);
+    }
+    // The long title stays in the drawing area, and nothing is left in the bottom left corner.
+    const left = cs.w - cs.rightSideWidth;
+    expect(await pixelBox(page, "barChartDrawing", { left: left + 2, top: 0, right: panel.replay.x - panel.iconSize / 2 - 1, bottom: cs.buttonSize }, "ink")).toBeNull();
+    expect(await pixelBox(page, "barChartDrawing", { left: 0, top: cs.h / 2, right: cs.leftSideWidth - 2, bottom: cs.h }, "ink")).toBeNull();
+  }
+
+  const { replay: at } = barChartPanelLayout(canvasSettings(1920, 945));
+  const before = (await played(page)).length;
+  await click(page, at);
+  await expect.poll(async () => (await played(page)).slice(before)).toEqual([DEFAULT_MEDIA.barChartAudio]);
+  // From the keyboard the replay button does what a click does.
+  await replay.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await played(page)).length).toBe(before + 2);
+  // Replay turned the sound on, so the sound button turns it off.
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+});
+
 test("with a start icon and the direction check, wrong arrows are refused and Next needs a path from start to end", async ({ page }) => {
   await spyOnMedia(page);
   await apiAccount(page.request);
-  const base = studySettings({ practice: { ...studySettings().practice, activated: false }, directionErrorMessage: "Arrows go from Start to End." }, 2);
+  const base = studySettings({ instructionAudio: false, practice: { ...studySettings().practice, activated: false }, directionErrorMessage: "Arrows go from Start to End." }, 2);
   const id = await createStudy(page.request, {
     ...base,
     mapping1: { ...base.mapping1!, startIcon: { image: { link: DEFAULT_MEDIA.startIconImage }, position: "left-center", movable: false }, directionCheck: true },
@@ -1654,6 +1898,47 @@ test("with a start icon and the direction check, wrong arrows are refused and Ne
   await expect(page.getByText("Thank you for taking part")).toBeVisible();
   const rows = await exportRows(page.request, id, (r) => expect(mappingRows(r)).toHaveLength(2));
   expect(mappingRows(rows)).toEqual(["mapping1,X,A,1", "mapping1,A,Y,2"]);
+});
+
+test("the center icon sits between the start and end icon, has no badge, and the direction check lets arrows pass through it (#365)", async ({ page }) => {
+  await apiAccount(page.request);
+  const base = studySettings({ instructionAudio: false, practice: { ...studySettings().practice, activated: false } }, 2);
+  const id = await createStudy(page.request, {
+    ...base,
+    mapping1: {
+      ...base.mapping1!,
+      startIcon: { image: { link: DEFAULT_MEDIA.startIconImage }, position: "left-center", movable: false },
+      centerIcon: { image: { link: "/participant/images/M.png" }, position: "top-center", movable: false },
+      fixedIcon: { ...base.mapping1!.fixedIcon, position: "bottom-right" },
+      directionCheck: true,
+    },
+  });
+  await page.goto(`${PARTICIPANT}/studies/${id}`);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await waitForCanvas(page, "mapping1");
+  await expect(page.locator(".icon-badge")).toHaveCount(2);
+  await expect(page.locator('[data-badge="Start"]')).toHaveCount(1);
+  await expect(page.locator('[data-badge="End"]')).toHaveCount(1);
+
+  const l = layout(page, "mapping1", 2, undefined, "bottom-right");
+  const start = l.fs.fixedFactorPositions["left-center"];
+  const center = l.fs.fixedFactorPositions["top-center"];
+  const a = { x: 640, y: 420 };
+  const message = page.getByTestId("direction-message");
+  await place(page, l.icon(0), a);
+  await connect(page, l.arrow(1), start, center);
+  await connect(page, l.arrow(1), center, a);
+  await expect(message).toBeHidden();
+  await connect(page, l.arrow(1), l.fixed, center);
+  await expect(message).toBeVisible();
+  await message.getByRole("button", { name: "OK" }).click();
+  await connect(page, l.arrow(1), a, l.fixed);
+  await click(page, l.next);
+  await submit(page);
+  await expect(page.getByText("Thank you for taking part")).toBeVisible();
+  const rows = await exportRows(page.request, id, (r) => expect(mappingRows(r)).toHaveLength(3));
+  expect(mappingRows(rows)).toEqual(["mapping1,X,M,1", "mapping1,M,A,1", "mapping1,A,Y,1"]);
 });
 
 test("with the sound turned off by the participant, the direction check shows its messages without their audio (#295)", async ({ page }) => {
