@@ -34,7 +34,8 @@ function SessionsWarning({ entry }: { entry: PracticeTaskEntry }) {
 }
 
 export default function PracticeCreation({ loaderData }: Route.ComponentProps) {
-  const { media, folders, entry } = loaderData;
+  const { folders, entry } = loaderData;
+  const [media, setMedia] = useState<MediaEntry[]>(loaderData.media);
   const navigate = useNavigate();
   const [name, setName] = useState(entry?.name ?? "");
   const [task, setTask] = useState<PracticeTask>(entry?.task ?? newPracticeTask());
@@ -74,7 +75,17 @@ export default function PracticeCreation({ loaderData }: Route.ComponentProps) {
             <p className="text-sm">{entry.studies.map((s) => s.topic).join(", ")}</p>
           </Field>
         )}
-        <PracticeTaskEditor task={task} media={media} folders={folders} onChange={(f) => setTask((t) => f(t))} />
+        <PracticeTaskEditor
+          task={task}
+          media={media}
+          folders={folders}
+          onChange={(f) => setTask((t) => f(t))}
+          onUploaded={(uploaded) => {
+            setMedia((m) => [...m, uploaded]);
+            // A Practice task has no video to choose.
+            setMessage(`File successfully uploaded! "${uploaded.name}" can now be selected${uploaded.type === "video" ? " in Study creation" : ""}.`);
+          }}
+        />
         <Section className="flex justify-end gap-3 px-0">
           <Button type="button" variant="destructive" onClick={() => navigate("/practice/overview")}>
             Cancel

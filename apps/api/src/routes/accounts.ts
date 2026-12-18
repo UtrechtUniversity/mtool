@@ -1,4 +1,4 @@
-import { account, credentials, messageResponse, passwordReset, registration, resetRequest, tokenAction } from "@mtool/schemas";
+import { account, credentials, mailSender, messageResponse, passwordReset, registration, resetRequest, tokenAction } from "@mtool/schemas";
 import { and, eq, gt } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { rm } from "node:fs/promises";
@@ -9,8 +9,24 @@ import type { Deps } from "../deps.ts";
 import { hashPassword, verifyPassword } from "../services/passwords.ts";
 import { hashToken, newToken } from "../services/tokens.ts";
 
-// The reference version's verification and reset links were valid for 2 hours.
-const TOKEN_HOURS = 2;
+// The reference version's verification and reset links were valid for 2 hours. A verification email can be held back
+// for a while (#348), so its link lasts a day; a reset link can take over the account, so it keeps the 2 hours.
+const TOKEN_HOURS = 24;
+const RESET_TOKEN_HOURS = 2;
+
+const verificationText = (link: string, appUrl: string) => `Hello,
+
+You have created a researcher account for M-Tool, the mental model mapping tool.
+
+To activate your account, confirm your email address using this link: ${link}
+
+The link works for ${TOKEN_HOURS} hours. If it has expired, sign in at ${appUrl} and request a new one.
+
+If you did not create an M-Tool account, you can ignore this email. The account will not be activated.
+
+M-Tool
+https://www.m-tool.org
+`;
 
 // Messages of the reference version (lf.administration.routes).
 const NOT_VERIFIED = "Your account has not been verified! Please check your emails or click on resent verification.";
@@ -25,13 +41,13 @@ export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, conf
       tokenHash: hashToken(token),
       accountId,
       purpose,
-      expiresAt: new Date(Date.now() + TOKEN_HOURS * 3600_000),
+      expiresAt: new Date(Date.now() + (purpose === "reset" ? RESET_TOKEN_HOURS : TOKEN_HOURS) * 3600_000),
     });
     const page = purpose === "verify" ? "verify-account" : "reset-password";
     const link = `${config.APP_BASE_URL}/${page}/${accountId}/${token}`;
     await mailer.send(
       purpose === "verify"
-        ? { to: email, subject: "M-Tool Account Verification", text: `Your verification link: ${link}` }
+        ? { to: email, subject: "M-Tool Account Verification", text: verificationText(link, config.APP_BASE_URL) }
         : { to: email, subject: "M-Tool Password Reset", text: `Your password reset link: ${link}` },
     );
   }
@@ -54,6 +70,11 @@ export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, conf
     const [row] = await db.select().from(accounts).where(eq(accounts.email, normalise(email)));
     return row && (await verifyPassword(password, row.passwordHash)) ? row : null;
   }
+
+  // Shown on the pages that say an email was sent, so a researcher can look for it in the spam folder (#348).
+  app.get("/mail-sender", { schema: { response: { 200: mailSender } } }, async () => ({
+    address: config.MAIL_FROM.match(/<([^>]+)>/)?.[1] ?? config.MAIL_FROM.trim(),
+  }));
 
   app.post(
     "/accounts",

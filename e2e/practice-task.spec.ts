@@ -1,8 +1,8 @@
-import { arrowSettings, boxToView, canvasSettings, factorSettings, rightPanelLayout, ZOOM_STEP, type ArrowFlags, type FixedPosition, type View, type XY } from "@mtool/mapping";
+import { arrowSettings, boxToView, canvasSettings, factorSettings, fixedIconPlace, rightPanelLayout, ZOOM_STEP, type ArrowFlags, type FixedPosition, type View, type XY } from "@mtool/mapping";
 import { DEFAULT_MEDIA, type PracticeTask, type PracticeTaskEntry, type StudySettings } from "@mtool/schemas";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { click, connect, createStudy, drag, expectPlayed, onScreen, pixelBox, place, publicFile, solidPng, spyOnMedia, studySettings, uploadMedia, waitForCanvas } from "./canvas";
-import { ADMIN, API, apiAccount, PARTICIPANT } from "./helpers";
+import { ADMIN, API, apiAccount, PARTICIPANT, saveStudy } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 test.describe.configure({ timeout: 120_000 });
@@ -15,12 +15,13 @@ const SIGNED_FLAGS: ArrowFlags = { ...FLAGS, useNegativeArrows: true };
 /** Positions on an own Practice task of `nIcons` icons, on a canvas of `width` by `height` at `origin`, with the `help` icon next to replay when the task has a help text. */
 function ownLayout(width: number, height: number, nIcons: number, origin: XY = { x: 0, y: 0 }, flags = FLAGS, help = false) {
   const cs = canvasSettings(width, height);
-  const fs = factorSettings(cs, "practiceMapping", nIcons);
+  const fs = factorSettings(cs, "practiceMapping", nIcons, false, true);
   const as = arrowSettings(cs, "practiceMapping", flags, true, help);
   const at = (p: XY) => ({ x: origin.x + p.x, y: origin.y + p.y });
   return {
     icon: (i: number) => at(fs.initialFactorPositions[i]!),
-    fixed: at(fs.fixedFactorPositions["right-center"]),
+    /** The fixed icon of a task without a chosen position. */
+    fixed: at(fixedIconPlace(fs)),
     fixedOn: (position: FixedPosition) => at(fs.fixedFactorPositions[position]),
     iconSize: fs.iconSize,
     arrow: (weight: number) => at(as.positions[as.used.indexOf(weight)]!),
@@ -95,7 +96,7 @@ test("participants pass an own Practice task only with exactly its solution, hel
   await page.clock.fastForward(1000);
   await expect(large).toBeHidden();
 
-  await page.getByRole("button", { name: "Task reminder", exact: true }).click();
+  await page.getByRole("button", { name: "View written instructions", exact: true }).click();
   await expect(page.getByTestId("practice-help-text")).toContainText("Draw a strong arrow from A to Y.");
   await page.getByRole("button", { name: "Close" }).click();
   // The closing animation runs on the fake clock; until it ends the dialog covers the canvas.
@@ -130,7 +131,7 @@ test("the help image of an own Practice task scales with the canvas, clear of th
   ]) {
     await page.setViewportSize(size);
     const cs = canvasSettings(size.width, size.height);
-    const fs = factorSettings(cs, "practiceMapping", 2);
+    const fs = factorSettings(cs, "practiceMapping", 2, false, true);
     await expect.poll(async () => (await help.boundingBox())!.width).toBeCloseTo(cs.availableWidth * 0.4, 0);
     const box = (await help.boundingBox())!;
     const fixed = ownLayout(size.width, size.height, 2).fixed;
@@ -213,7 +214,9 @@ test("the image of the default Practice task is fixed on the canvas: it zooms wi
   const cs = canvasSettings(1280, 720);
   const center = { x: cs.mappingCenterX, y: cs.h / 2 };
   // The top of the drawing area, above the fixed icon, where the image is.
-  const drawn = async () => (await pixelBox(page, "practiceMapping", { left: cs.leftSideWidth + 4, top: 0, right: cs.w - cs.rightSideWidth - 4, bottom: cs.h * 0.4 }, "notWhite"))!;
+  const drawn = async () => (await pixelBox(page, "practiceMapping", { left: cs.leftSideWidth + 4, top: 0, right: cs.w - cs.rightSideWidth - 4, bottom: cs.h * 0.6 }, "notWhite"))!;
+  // The canvas is painted on the next animation frame, so it can still be empty when the screen is ready.
+  await expect.poll(drawn).not.toBeNull();
   const unzoomed = await drawn();
 
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
@@ -255,7 +258,7 @@ test("markup in the name, icons and help text of a Practice task is shown as tex
   const help = page.getByTestId("practice-help-image");
   await expect(help.locator("image")).toHaveCount(2);
   await expect(help.locator("img, script")).toHaveCount(0);
-  await page.getByRole("button", { name: "Task reminder", exact: true }).click();
+  await page.getByRole("button", { name: "View written instructions", exact: true }).click();
   await expect(page.getByTestId("practice-help-text")).toContainText(`Draw ${evil}`);
   expect(await ran()).toBeUndefined();
 });
@@ -265,7 +268,7 @@ test("a study without an own Practice task shows no help button or generated hel
   const id = await createStudy(page.request, studySettings({ consentText: "" }));
   await toPractice(page, id);
   await expect(page.getByTestId("practice-help-image")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Task reminder", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View written instructions", exact: true })).toHaveCount(0);
 });
 
 test("an own Practice task without a help text shows no Help button, and with fail audio a wrong answer shows no warning text (#26)", async ({ page }) => {
@@ -275,7 +278,7 @@ test("an own Practice task without a help text shows no Help button, and with fa
   const id = await createStudy(page.request, { ...s, instructionAudio: true, practice: { ...s.practice, failFeedback: "audio", failText: "" } });
   await toPractice(page, id);
   await expect(page.getByTestId("practice-help-image")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Task reminder", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View written instructions", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("practice-help-text")).toHaveCount(0);
 
   const l = ownLayout(1280, 720, 2);
@@ -309,7 +312,7 @@ test("an icon on the canvas that no arrow of the solution uses makes the Practic
   await expect(page.locator('[data-screen="video"]')).toBeVisible();
 });
 
-test("the Help button of an own Practice task shows the Task reminder label on hover inside the right panel, like the other buttons (#244)", async ({ page }) => {
+test("the Help button of an own Practice task shows the Task reminder icon's label on hover inside the right panel, like the other buttons (#244)", async ({ page }) => {
   await apiAccount(page.request);
   const id = await createStudy(page.request, await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" }), "Draw one arrow."));
   await toPractice(page, id);
@@ -323,15 +326,15 @@ test("the Help button of an own Practice task shows the Task reminder label on h
     });
 
   await page.mouse.move(panel.replay.x, panel.replay.y);
-  await expect(tooltip).toHaveText("Replay");
+  await expect(tooltip).toHaveText("Replay audio instructions");
   const replay = await look();
   await page.mouse.move(600, 400);
   await expect(tooltip).toHaveCount(0);
 
-  const help = page.getByRole("button", { name: "Task reminder", exact: true });
+  const help = page.getByRole("button", { name: "View written instructions", exact: true });
   const box = (await help.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await expect(tooltip).toHaveText("Task reminder");
+  await expect(tooltip).toHaveText("View written instructions");
   expect(await look()).toBe(replay);
   // An icon in the place of the Task reminder, as large as replay.
   expect(Math.abs(box.x + box.width / 2 - panel.reminder!.x)).toBeLessThanOrEqual(1);
@@ -557,10 +560,70 @@ test("a Practice task saved before the fixed icon position keeps its fixed icon 
   await toPractice(page, id);
   const l = ownLayout(1280, 720, 2);
   await expect.poll(() => redAround(page, l.fixed, l.iconSize)).not.toBeNull();
-  // Not "bottom-right": in the Practice task the centre row is at three quarters of the height, close to the bottom.
-  for (const position of ["top-left", "top-right", "bottom-left", "left-center", "center"] as const) {
+  // Not "bottom-right": without a position the fixed icon is at three quarters of the height, close to the bottom.
+  for (const position of ["top-left", "top-right", "bottom-left", "left-center", "right-center", "center"] as const) {
     expect(await redAround(page, l.fixedOn(position), l.iconSize / 2)).toBeNull();
   }
+});
+
+for (const position of ["left-center", "center", "right-center"] as const) {
+  test(`participants get a fixed icon at ${position} at half the height, also in the help image of a task saved with it lower (#347)`, async ({ page }) => {
+    await apiAccount(page.request);
+    const task = await redTask(page, position);
+    const id = await createStudy(page.request, await withTask(page.request, task));
+    await toPractice(page, id);
+    const l = ownLayout(1280, 720, 2);
+    const at = l.fixedOn(position);
+    expect(at.y).toBe(360);
+    await expect.poll(() => redAround(page, at, l.iconSize)).not.toBeNull();
+    const red = (await redAround(page, at, l.iconSize))!;
+    expect((red.top + red.bottom) / 2).toBeCloseTo(360, -1);
+    expect(await redAround(page, { x: at.x, y: 540 }, l.iconSize / 2)).toBeNull();
+
+    const help = (await page.getByTestId("practice-help-image").boundingBox())!;
+    const inHelp = (await page.getByTestId("practice-help-image").locator(`image[href="${task.fixedIcon.image.link}"]`).boundingBox())!;
+    expect(Math.abs(inHelp.y + inHelp.height / 2 - (help.y + help.height / 2))).toBeLessThan(3);
+    // The help image at the top right doesn't cover the fixed icon.
+    expect(help.y + help.height).toBeLessThan(at.y - l.iconSize / 2);
+  });
+}
+
+test("a Practice task without a fixed icon position keeps it at three quarters of the height when it is saved again, and choosing a center position moves only the fixed icon (#347)", async ({ page }) => {
+  await apiAccount(page.request);
+  const A = await uploadMedia(page.request, "A", "image", publicFile("/participant/images/A.png"));
+  const B = await uploadMedia(page.request, "B", "image", publicFile("/participant/images/B.png"));
+  const Y = await uploadMedia(page.request, "Y", "image", solidPng(40, 40));
+  const { id } = await savePracticeTask(page.request, ownTask({ A: A.link, B: B.link, Y: Y.link }));
+  const stored = async () => ((await (await page.request.get(`${API}/api/practice-tasks/${id}`)).json()) as PracticeTaskEntry).task;
+  const canvas = page.getByTestId("practice-solution-canvas");
+  const update = async () => {
+    await page.getByRole("button", { name: "Update practice task" }).click();
+    await expect(page.getByText("Practice task updated successfully.").last()).toBeVisible();
+  };
+
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await update();
+  const kept = await stored();
+  expect(kept.fixedIcon.position).toBeUndefined();
+  expect(kept.positions.Y!.y).toBeCloseTo(0.75, 2);
+
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  for (const position of ["left-center", "center", "right-center"]) {
+    await page.getByRole("button", { name: "Fixed icon position of the practice task" }).click();
+    await page.getByRole("menuitem", { name: position, exact: true }).click();
+    await expect(canvas).toHaveAttribute("data-ready", "true");
+    const image = page.getByTestId("practice-help-preview").locator(`image[href="${Y.link}"]`);
+    await expect.poll(async () => Number(await image.getAttribute("y")) + Number(await image.getAttribute("height")) / 2).toBeCloseTo(576 / 2, 0);
+  }
+  await update();
+  const moved = await stored();
+  expect(moved.fixedIcon.position).toBe("right-center");
+  expect(moved.positions.Y!.y).toBeCloseTo(0.5, 2);
+  expect(moved.positions.A!.x).toBeCloseTo(kept.positions.A!.x, 2);
+  expect(moved.positions.A!.y).toBeCloseTo(kept.positions.A!.y, 2);
+  expect(moved.solution).toEqual(kept.solution);
 });
 
 test("with the fixed icon of a Practice task at the top right, the help image is at the top left so it doesn't cover it (#270)", async ({ page }) => {
@@ -608,7 +671,8 @@ test("in the overview the researcher creates a Practice task, adds an icon after
   let l = await editorLayout(2);
   const a = l.area({ x: 0.3, y: 0.6 });
   await place(page, l.icon(0), a);
-  await connect(page, l.arrow(2), a, l.fixed);
+  // A new task starts with the fixed icon at right-center (#347).
+  await connect(page, l.arrow(2), a, l.fixedOn("right-center"));
   await expect(page.getByTestId("practice-help-preview").locator("polygon")).toHaveCount(1);
 
   // Adding an icon makes the canvas again with what was drawn; it used to crash here.
@@ -743,13 +807,93 @@ test("the image and audio menus of the Practice task editor show the media folde
   await expect(page.getByRole("button", { name: "Fixed icon of the practice task" })).toHaveText(/food/);
 });
 
+test("media uploaded in the Practice task editor can be chosen right away, and the changes in the editor are kept (#357)", async ({ page }) => {
+  await apiAccount(page.request);
+  const links: Record<string, string> = {};
+  for (const name of ["A", "B"]) links[name] = (await uploadMedia(page.request, name, "image", publicFile(`/participant/images/${name}.png`))).link;
+  links.Y = (await uploadMedia(page.request, "Y", "image", solidPng(40, 40))).link;
+  const { id } = await savePracticeTask(page.request, ownTask({ A: links.A!, B: links.B!, Y: links.Y }));
+  const saves: string[] = [];
+  page.on("request", (r) => r.url().includes("/api/practice-tasks") && r.method() !== "GET" && saves.push(r.method()));
+
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  await page.getByLabel("Name").fill("Renamed task");
+  await page.getByRole("checkbox", { name: "double-headed" }).check();
+  const canvas = page.getByTestId("practice-solution-canvas");
+  const preview = page.getByTestId("practice-help-preview");
+  await canvas.scrollIntoViewIfNeeded();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  const box = (await canvas.locator("canvas.lower-canvas").boundingBox())!;
+  const l = ownLayout(box.width, box.height, 2, { x: box.x, y: box.y }, { ...FLAGS, useDoubleHeadedArrows: true });
+  const b = l.area({ x: 0.5, y: 0.25 });
+  await place(page, l.icon(1), b);
+  await connect(page, l.arrow(1), b, l.area({ x: 0.8, y: 0.75 }));
+  await expect(preview.locator("polygon")).toHaveCount(2);
+  const drawn = await preview.innerHTML();
+  // Uploading must not even make the canvas again, so the element stays the same one.
+  await canvas.locator("canvas.lower-canvas").evaluate((el) => el.setAttribute("data-kept", "true"));
+  const unchanged = async () => {
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(`${ADMIN}/practice/edit/${id}`);
+    await expect(page.getByLabel("Name")).toHaveValue("Renamed task");
+    await expect(page.getByRole("checkbox", { name: "double-headed" })).toBeChecked();
+    await expect(canvas.locator('canvas.lower-canvas[data-kept="true"]')).toHaveCount(1);
+    expect(await preview.innerHTML()).toBe(drawn);
+    expect(saves).toEqual([]);
+  };
+
+  const dialog = page.getByRole("dialog", { name: "New Media" });
+  for (const close of [() => dialog.getByRole("button", { name: "Cancel" }).click(), () => dialog.getByRole("button", { name: "close", exact: true }).click(), () => page.keyboard.press("Escape")]) {
+    await page.getByRole("button", { name: "Upload media" }).click();
+    await dialog.getByLabel("Name").fill("not uploaded");
+    await close();
+    await unchanged();
+  }
+
+  const upload = async (file: string, name: string, message: string) => {
+    await page.getByRole("button", { name: "Upload media" }).click();
+    await dialog.getByLabel("File").setInputFiles(file);
+    await dialog.getByLabel("Name").fill(name);
+    await dialog.getByRole("button", { name: "Upload media" }).click();
+    await expect(page.getByText(message)).toBeVisible();
+    await unchanged();
+  };
+  await upload(publicFile("/participant/images/C.png"), "new image", 'File successfully uploaded! "new image" can now be selected.');
+  await upload(publicFile("/participant/audio/food.m4a"), "new sound", 'File successfully uploaded! "new sound" can now be selected.');
+  await upload(publicFile("/participant/video/Bar chart tutorial video.mp4"), "new video", 'File successfully uploaded! "new video" can now be selected in Study creation.');
+
+  await page.getByRole("button", { name: "Image of practice icon 2" }).click();
+  await page.getByRole("menuitem", { name: "new image" }).click();
+  await page.getByRole("button", { name: "Audio of practice icon 2" }).click();
+  await expect(page.getByRole("menuitem", { name: "new video" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "new sound" }).click();
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(preview.locator("polygon")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("Practice task updated successfully.")).toBeVisible();
+  const saved = (await (await page.request.get(`${API}/api/practice-tasks/${id}`)).json()) as PracticeTaskEntry;
+  const media = (await (await page.request.get(`${API}/api/media`)).json()) as { name: string; link: string }[];
+  const link = (name: string) => media.find((m) => m.name === name)!.link;
+  expect(saved.name).toBe("Renamed task");
+  expect(saved.task.icons).toEqual([
+    { name: "A", image: { link: links.A } },
+    { name: "new image", image: { link: link("new image") }, audio: { link: link("new sound") } },
+  ]);
+  expect(saved.task.solution).toEqual([
+    ["A", "Y", 2],
+    ["new image", "Y", 1],
+  ]);
+  expect(saved.task.positions["new image"]!.x).toBeCloseTo(0.5, 1);
+});
+
 test("the guiding texts of the Practice task editor have the font size of the other texts in the editor (#271, #282)", async ({ page }) => {
   await apiAccount(page.request);
   await page.goto(`${ADMIN}/practice/creation`);
   const editor = page.getByRole("article", { name: "Practice Task" });
   const fontSize = (text: string) => editor.getByText(text).evaluate((el) => getComputedStyle(el).fontSize);
   const size = await fontSize("Participants use the practice task to learn how M-Tool works");
-  expect(size).toBe(await editor.getByText("Fixed icon?").evaluate((el) => getComputedStyle(el).fontSize));
+  expect(size).toBe(await editor.getByText("Fixed icon", { exact: true }).evaluate((el) => getComputedStyle(el).fontSize));
   expect(await fontSize("Upload an image first")).toBe(size);
   expect(await fontSize("Participants get these arrows in the practice task")).toBe(size);
   expect(await fontSize("Select to let participants choose an arrow strength")).toBe(size);
@@ -793,7 +937,7 @@ test("studies pick a saved Practice task, which can't be deleted while they use 
   await expect(page.getByRole("button", { name: "Practice task", exact: true })).toHaveText("Default");
   await page.getByRole("button", { name: "Practice task", exact: true }).click();
   await page.getByRole("menuitem", { name: "Fishing" }).click();
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   const saved = (await (await page.request.get(`${API}/api/studies/${second}`)).json()) as { settings: StudySettings };
   expect(saved.settings.practice.taskId).toBe(used.id);
@@ -824,4 +968,46 @@ test("studies pick a saved Practice task, which can't be deleted while they use 
   await page.getByRole("dialog").getByRole("button", { name: "Delete practice task" }).click();
   await expect(page.getByText("Practice task successfully deleted!")).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "Sailing" })).toHaveCount(0);
+});
+
+test("the solution of a Practice task survives a window resize while the login has timed out", async ({ page }) => {
+  const account = await apiAccount(page.request);
+  const { id } = await savePracticeTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" }));
+  await page.goto(`${ADMIN}/practice/edit/${id}`);
+  const host = page.getByTestId("practice-solution-canvas");
+  const canvas = host.locator("canvas.lower-canvas");
+  await expect(host).toHaveAttribute("data-ready", "true");
+  const before = (await canvas.boundingBox())!.width;
+  await page.context().clearCookies();
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  const box = page.locator("section").filter({ hasText: "Session timed out" });
+  await expect(box).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 700 });
+  // The resize reaches the hidden page before it is shown again.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await box.getByPlaceholder("Your Email").fill(account.email);
+  await box.getByPlaceholder("Your Password").fill(account.password);
+  await box.getByRole("button", { name: "Log in" }).click();
+
+  await expect(host).toBeVisible();
+  const fits = async () => Math.abs((await canvas.boundingBox())!.width - (await host.evaluate((el) => el.clientWidth)));
+  await expect.poll(fits).toBeLessThanOrEqual(1);
+  const narrow = (await canvas.boundingBox())!.width;
+  expect(narrow).toBeGreaterThan(0);
+  expect(narrow).toBeLessThan(before);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeCloseTo(before, 0);
+
+  // Moving icon B stores all positions again.
+  await canvas.scrollIntoViewIfNeeded();
+  const shown = (await canvas.boundingBox())!;
+  const at = ownLayout(shown.width, shown.height, 2, { x: shown.x, y: shown.y }, SIGNED_FLAGS);
+  await place(page, at.icon(1), at.area({ x: 0.5, y: 0.25 }));
+  await page.getByRole("button", { name: "Update practice task" }).click();
+  await expect(page.getByText("Practice task updated successfully.")).toBeVisible();
+  const { task } = (await (await page.request.get(`${API}/api/practice-tasks/${id}`)).json()) as PracticeTaskEntry;
+  expect(task.solution).toEqual([["A", "Y", 2]]);
+  expect(task.positions.A!.x).toBeCloseTo(0.2, 1);
+  expect(task.positions.A!.y).toBeCloseTo(0.6, 1);
+  expect(task.positions.B!.x).toBeCloseTo(0.5, 1);
 });

@@ -1,7 +1,8 @@
 import { Card, CardContent } from "@mtool/ui/components/card";
 import { Input } from "@mtool/ui/components/input";
 import { cn } from "@mtool/ui/lib/utils";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { api } from "../lib/api";
 import { Section } from "./layout";
 
 /** The centred box of the account pages of the reference version (lf.auth.*): column is-5 (is-6 when wide), offset 3. */
@@ -17,6 +18,26 @@ export function AuthBox({ title, children, wide }: { title?: string; children: R
         </Card>
       </div>
     </Section>
+  );
+}
+
+/** The email is sent at once, but the receiving mail server can hold it back or mark it as spam (#348). */
+export function MailNotice() {
+  const [sender, setSender] = useState<string>();
+  useEffect(() => {
+    // Without the address the rest of the notice still helps.
+    api.mailSender().then(setSender, () => {});
+  }, []);
+  return (
+    <p>
+      It can take a few minutes before the email arrives. If you don't see it, check your spam folder.
+      {sender && (
+        <>
+          {" "}
+          The email comes from <span className="font-semibold text-heading">{sender}</span>.
+        </>
+      )}
+    </p>
   );
 }
 

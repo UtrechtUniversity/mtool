@@ -18,3 +18,5 @@ export const account = z.object({ id: z.uuid(), email: z.string() });
 export type Account = z.infer<typeof account>;
 
 export const messageResponse = z.object({ message: z.string() });
+
+export const mailSender = z.object({ address: z.string() });

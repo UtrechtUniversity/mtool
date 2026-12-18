@@ -8,7 +8,11 @@ import { useEffect, useRef, useState } from "react";
 import { Dropdown } from "./dropdown";
 import { Checkbox, Field } from "./fields";
 import { mediaItems } from "./media-folders";
+import { MediaUploadDialog } from "./media-upload-dialog";
 import { InfoBox, Section, Title } from "./layout";
+
+// The seven positions of #270; the top and bottom in the middle are for the center icon of the Mapping screens (#365).
+const PRACTICE_POSITIONS = fixedIconPosition.options.filter((p) => p !== "top-center" && p !== "bottom-center");
 
 const iconRow = "mb-3 grid grid-cols-12 items-center gap-3";
 
@@ -100,14 +104,16 @@ function SolutionCanvas({ task, arrows, onChange }: { task: PracticeTask; arrows
     let restoring = true;
     const store = () => alive && !restoring && update.current((t) => ({ ...t, ...drawingOf(canvas, arrows, t) }));
     // The ratio of the help image, so the drawing area shows the solution as participants see it there (#283).
-    const size = () => ({ width: el.clientWidth, height: Math.round((el.clientWidth * PRACTICE_HELP_WINDOW.height) / PRACTICE_HELP_WINDOW.width) });
+    // A hidden page has no width; its canvas is laid out when the page is shown.
+    let width = el.clientWidth || PRACTICE_HELP_WINDOW.width;
+    const size = () => ({ width, height: Math.round((width * PRACTICE_HELP_WINDOW.height) / PRACTICE_HELP_WINDOW.width) });
     const canvas: MappingCanvas = new MappingCanvas(canvasEl, {
       ...size(),
       mappingType: "practiceMapping",
       icons: icons.map((i) => ({ name: i.name, image: i.image.link, audio: i.audio?.link ?? "" })),
       fixedIcon: fixedIcon.image.link,
       fixedIconName: fixedIcon.name,
-      fixedIconPosition: fixedIcon.position ?? PRACTICE_FIXED_ICON_POSITION,
+      fixedIconPosition: fixedIcon.position,
       // Participants get the fixed icon at its position, so moving it here would make the help image show it elsewhere (#270).
       fixedIconMovable: false,
       ownPractice: true,
@@ -133,11 +139,15 @@ function SolutionCanvas({ task, arrows, onChange }: { task: PracticeTask; arrows
         if (alive) el.dataset.ready = "true";
       })
       .catch(() => alive && setFailed(true));
-    const resize = () => void canvas.resize(size().width, size().height).catch(() => undefined);
-    window.addEventListener("resize", resize);
+    const observer = new ResizeObserver(() => {
+      if (!el.clientWidth || el.clientWidth === width) return;
+      width = el.clientWidth;
+      void canvas.resize(size().width, size().height).catch(() => undefined);
+    });
+    observer.observe(el);
     return () => {
       alive = false;
-      window.removeEventListener("resize", resize);
+      observer.disconnect();
       canvas.dispose();
     };
   }, [setup]);
@@ -155,7 +165,20 @@ function SolutionCanvas({ task, arrows, onChange }: { task: PracticeTask; arrows
 }
 
 /** Practice task editor (#26, #66): the arrows, the icons, the fixed icon and the expected solution of a saved Practice task. */
-export function PracticeTaskEditor({ task, media, folders, onChange }: { task: PracticeTask; media: MediaEntry[]; folders: MediaFolder[]; onChange: TaskUpdate }) {
+export function PracticeTaskEditor({
+  task,
+  media,
+  folders,
+  onChange,
+  onUploaded,
+}: {
+  task: PracticeTask;
+  media: MediaEntry[];
+  folders: MediaFolder[];
+  onChange: TaskUpdate;
+  onUploaded: (entry: MediaEntry) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
   // A task saved before #267 offers the study's arrows until the researcher chooses some; until then it shows the arrows its solution had when loaded.
   const [shown] = useState(() => arrowsOfSolution(task));
   const settings = task.arrows ?? shown;
@@ -213,6 +236,11 @@ export function PracticeTaskEditor({ task, media, folders, onChange }: { task: P
           study&apos;s arrow settings. Your solution can only use these arrows: for example, a strong positive arrow (+++) needs weighted arrows.
         </p>
       </InfoBox>
+      <div className="my-6 flex justify-center">
+        <Button type="button" onClick={() => setUploading(true)}>
+          Upload media
+        </Button>
+      </div>
       <Field
         label="Arrows"
         helpClassName="text-base"
@@ -226,7 +254,7 @@ export function PracticeTaskEditor({ task, media, folders, onChange }: { task: P
       <Field label="Arrow strength" helpClassName="text-base" help="Select to let participants choose an arrow strength of 1, 2 or 3. Otherwise every arrow has strength 1, or -1 for a negative arrow.">
         <Checkbox label="weighted arrows" checked={settings.weightedArrows} onChange={(weightedArrows) => setArrows({ weightedArrows })} />
       </Field>
-      <Field label="Fixed icon?" helpClassName="text-base" help="Optional. This icon is already on the canvas when the practice task starts and cannot be removed.">
+      <Field label="Fixed icon" helpClassName="text-base" help="Optional. This icon is already on the canvas when the practice task starts and cannot be removed.">
         <Dropdown
           ariaLabel="Fixed icon of the practice task"
           label={task.fixedIcon.image.link ? (nameOf(task.fixedIcon.image.link) ?? "None") : "None"}
@@ -238,11 +266,11 @@ export function PracticeTaskEditor({ task, media, folders, onChange }: { task: P
           ]}
         />
       </Field>
-      <Field label="Fixed icon position?" helpClassName="text-base" help="Where the fixed icon is when the practice task starts, as on the Mapping screens.">
+      <Field label="Fixed icon position" helpClassName="text-base" help="Where the fixed icon is when the practice task starts, as on the Mapping screens.">
         <Dropdown
           ariaLabel="Fixed icon position of the practice task"
           label={task.fixedIcon.position ?? PRACTICE_FIXED_ICON_POSITION}
-          items={fixedIconPosition.options.map((p) => ({ key: p, label: p, onSelect: () => onChange((t) => ({ ...t, fixedIcon: { ...t.fixedIcon, position: p } })) }))}
+          items={PRACTICE_POSITIONS.map((p) => ({ key: p, label: p, onSelect: () => onChange((t) => ({ ...t, fixedIcon: { ...t.fixedIcon, position: p } })) }))}
         />
       </Field>
       <div className={iconRow}>
@@ -309,6 +337,7 @@ export function PracticeTaskEditor({ task, media, folders, onChange }: { task: P
               icons: task.icons.map((i) => ({ name: i.name, image: i.image.link })),
               fixedIcon: task.fixedIcon.image.link,
               fixedIconName: task.fixedIcon.name,
+              fixedIconPosition: task.fixedIcon.position,
               positions: task.positions,
               solution: task.solution,
               arrows,
@@ -316,6 +345,16 @@ export function PracticeTaskEditor({ task, media, folders, onChange }: { task: P
           }}
         />
       </Field>
+      {uploading && (
+        <MediaUploadDialog
+          folders={folders}
+          onClose={() => setUploading(false)}
+          onUploaded={(entry) => {
+            onUploaded(entry);
+            setUploading(false);
+          }}
+        />
+      )}
     </article>
   );
 }

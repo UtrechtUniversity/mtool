@@ -8,9 +8,23 @@ import { richTextIsEmpty } from "./rich-text.ts";
 export const mediaRef = z.object({ link: z.string() });
 export type MediaRef = z.infer<typeof mediaRef>;
 
-// The seven positions of #36 (`:s/position` in Surya's validation.cljc).
-export const fixedIconPosition = z.enum(["top-left", "top-right", "bottom-left", "bottom-right", "left-center", "right-center", "center"]);
+// The seven positions of #36 (`:s/position` in Surya's validation.cljc), and top and bottom in the middle for the center icon (#365).
+export const fixedIconPosition = z.enum(["top-left", "top-right", "bottom-left", "bottom-right", "left-center", "right-center", "center", "top-center", "bottom-center"]);
 export type FixedIconPosition = z.infer<typeof fixedIconPosition>;
+
+// The fixed icons of a Mapping screen (#365): the start icon at the left, the center icon in the middle and the end icon at the right,
+// each at the top, center or bottom.
+export type FixedIconSlot = "start" | "center" | "end";
+export type FixedIconHeight = "top" | "center" | "bottom";
+export const FIXED_ICON_HEIGHTS: readonly FixedIconHeight[] = ["top", "center", "bottom"];
+
+export const fixedIconSlotPosition = (slot: FixedIconSlot, height: FixedIconHeight): FixedIconPosition => {
+  const side = { start: "left", center: "center", end: "right" }[slot];
+  if (height === "center") return side === "center" ? "center" : (`${side}-center` as FixedIconPosition);
+  return `${height}-${side}` as FixedIconPosition;
+};
+
+export const fixedIconHeight = (position: FixedIconPosition): FixedIconHeight => (position.startsWith("top") ? "top" : position.startsWith("bottom") ? "bottom" : "center");
 
 // How participants put icons from the left panel onto the Mapping screens (#28, Surya's "Participant Interaction Mode").
 export const placeIcons = z.enum(["drag", "click"]);
@@ -46,10 +60,12 @@ export const mapping = z.object({
   video: mediaRef,
   ...instructionFields,
   audio: mediaRef,
-  // An empty link means no fixed icon. With a start icon it is the end point (#36).
+  // The end icon at the right (#365); an empty link means none. With a start icon it is the end point (#36).
   fixedIcon,
-  // The start point of the model (#36, Surya's "Start icon"); optional because studies saved before it have none.
+  // The start point of the model at the left (#36, Surya's "Start icon"); optional because studies saved before it have none.
   startIcon: fixedIcon.optional(),
+  // A fixed icon in the middle that is neither start nor end (#365); optional because studies saved before it have none.
+  centerIcon: fixedIcon.optional(),
   // Refuses arrows into the start icon or out of the end icon, and Next until a path leads from start to end (Surya's "Directional validation").
   directionCheck: z.boolean().optional(),
   // Shows the icons in an order of their own to each session (`randomizedIcons?` in Konrad's code); optional because studies saved before it have none.
@@ -70,7 +86,7 @@ type ArrowSettings = z.infer<typeof arrowSettings>;
 // A Practice task the researcher composed (#26). Icons are named after their image, as on the Mapping screens.
 export const practiceTask = z.object({
   icons: z.array(z.object({ name: z.string(), image: mediaRef, audio: mediaRef.optional() })),
-  // An empty link means no fixed icon. `position`: as on the Mapping screens (#270); absent in tasks saved before it, which have it at PRACTICE_FIXED_ICON_POSITION.
+  // An empty link means no fixed icon. `position`: as on the Mapping screens (#270); absent in tasks saved before it, which keep it at the right, at three quarters of the height (#347).
   fixedIcon: z.object({ name: z.string(), image: mediaRef, position: fixedIconPosition.optional() }),
   // Where the researcher put the icons, as a fraction of the drawing area; only for the help image.
   positions: z.record(z.string(), z.object({ x: z.number(), y: z.number() })),
@@ -81,12 +97,12 @@ export const practiceTask = z.object({
 });
 export type PracticeTask = z.infer<typeof practiceTask>;
 
-/** Where the fixed icon of the default Practice task is, and of an own one saved before #270. */
+/** The position of the fixed icon in a new Practice task, and the one the editor shows for a task saved before #270. */
 export const PRACTICE_FIXED_ICON_POSITION: FixedIconPosition = "right-center";
 
 export const newPracticeTask = (): PracticeTask => ({
   icons: [],
-  fixedIcon: { name: "", image: { link: "" } },
+  fixedIcon: { name: "", image: { link: "" }, position: PRACTICE_FIXED_ICON_POSITION },
   positions: {},
   solution: [],
   arrows: { positiveArrows: true, negativeArrows: false, doubleHeadedArrows: false, weightedArrows: true },
@@ -214,9 +230,10 @@ export function barChartIncrementError(axis: "X" | "Y", start: number, end: numb
 // The hover labels of the icons at the top of the right panel (#244) and of its arrow buttons, with their default texts. The
 // researcher can replace them, for a study in another language (#300). Which arrow label a button gets: `arrowLabelKey` in @mtool/mapping.
 export const BUTTON_LABELS = {
-  replay: "Replay",
-  reminder: "Task reminder",
-  question: "Question",
+  replay: "Replay audio instructions",
+  reminder: "View written instructions",
+  question: "Play audio for an icon",
+  faq: "FAQ",
   sound: "Sound on/off",
   bin: "Delete",
   arrow: "Arrow",
@@ -248,6 +265,8 @@ export const studySettings = z
     description: z.string(),
     consentText: z.string(),
     consentLink: z.string(),
+    // The audio of the consent page (#366); optional because it has no default and studies saved before it have none.
+    consentAudio: mediaRef.optional(),
     survey: z.string(),
     mapping1: mapping.nullable(),
     mapping2: mapping.nullable(),
@@ -263,14 +282,14 @@ export const studySettings = z
     placeIcons: placeIcons.optional(),
     // Off: the mouse wheel does not zoom the Mapping screens (#242); optional because studies saved before it have none, which means on.
     wheelZoom: z.boolean().optional(),
-    // Off: the welcome, screen and thank-you audio wait until the participant turns the sound on (#30); optional because studies saved before it have none.
+    // Off: the welcome, screen and thank-you audio wait until the participant turns the sound on (#30); optional because studies saved before it have none, which means off.
     instructionAudio: z.boolean().optional(),
     // The messages of the direction check (#36); optional because studies saved before it have none, which means the defaults.
     directionErrorMessage: z.string().trim().optional(),
     pathErrorMessage: z.string().trim().optional(),
     // Hover labels of the right panel (#300); a label left out or empty has its default text. Optional because studies saved before it have none.
     buttonLabels: z.partialRecord(buttonLabelKey, z.string().trim().max(100)).optional(),
-    introduction: z.object({ video: mediaRef, ...instructionFields, audio: mediaRef, message: z.string().trim().min(1) }),
+    introduction: z.object({ video: mediaRef, ...instructionFields, audio: mediaRef, message: z.string().trim() }),
     // On a wrong practice answer: play the fail audio, or pop up the warning text.
     practice: z.object({
       audio: mediaRef,
@@ -283,7 +302,7 @@ export const studySettings = z
       // A saved Practice task of the researcher (#66); absent: the default Practice task.
       taskId: z.uuid().optional(),
     }),
-    thankYou: z.object({ audio: mediaRef, message: z.string().trim().min(1) }),
+    thankYou: z.object({ audio: mediaRef, message: z.string().trim() }),
   })
   .superRefine((s, ctx) => {
     if (!s.mapping1 && !s.mapping2 && !s.barChart) {
@@ -304,27 +323,62 @@ export const studySettings = z
     }
     for (const key of ["mapping1", "mapping2"] as const) {
       const m = s[key];
-      if (m?.startIcon?.image.link && m.fixedIcon.image.link && m.startIcon.position === m.fixedIcon.position) {
-        ctx.addIssue({ code: "custom", path: [key, "startIcon", "position"], message: "The start icon and the fixed icon can't have the same position." });
-      }
       if (m?.faq?.some((f) => !f.question || richTextIsEmpty(f.answer))) {
         ctx.addIssue({ code: "custom", path: [key, "faq"], message: `Every FAQ of Mapping Screen ${key === "mapping1" ? 1 : 2} needs a question and an answer.` });
       }
-      // The image gives the icon its name, so both ends would share one name in the saved arrows.
-      if (m?.startIcon?.image.link && m.startIcon.image.link === m.fixedIcon.image.link) {
-        ctx.addIssue({ code: "custom", path: [key, "startIcon", "image"], message: "The start icon and the fixed icon can't have the same image." });
-      }
+      // The image gives the icon its name, so two fixed icons would share one name in the saved arrows.
+      const same = m && sameFixedImage(m);
+      if (same) ctx.addIssue({ code: "custom", path: [key, same, "image"], message: SAME_FIXED_IMAGE_MESSAGE });
+      // Study creation offers each fixed icon its own column, but a study saved through the API could still stack two.
+      const stacked = m && samePositionFixedIcon(m);
+      if (stacked) ctx.addIssue({ code: "custom", path: [key, stacked, "position"], message: SAME_FIXED_POSITION_MESSAGE });
     }
     const error = s.barChart && storedBarChartError(s.barChart);
     if (error) ctx.addIssue({ code: "custom", path: ["barChart"], message: error });
   });
 export type StudySettings = z.infer<typeof studySettings>;
 
-/** The name of a fixed or start icon that is set: the name of its uploaded image, or the letter of a default image (#111). */
+export const SAME_FIXED_IMAGE_MESSAGE = "Two fixed icons can't have the same image.";
+
+/** The start or center icon that has the image of the end icon, or the center icon that has the image of the start icon, or undefined. */
+export function sameFixedImage(m: Pick<Mapping, "fixedIcon" | "startIcon" | "centerIcon">): "startIcon" | "centerIcon" | undefined {
+  const end = m.fixedIcon.image.link;
+  const start = m.startIcon?.image.link;
+  const center = m.centerIcon?.image.link;
+  if (start && start === end) return "startIcon";
+  if (center && (center === end || center === start)) return "centerIcon";
+  return undefined;
+}
+
+export const SAME_FIXED_POSITION_MESSAGE = "Two fixed icons can't have the same position.";
+
+/** The start or center icon with an image at the position of another fixed icon with an image, or undefined. */
+export function samePositionFixedIcon(m: Pick<Mapping, "fixedIcon" | "startIcon" | "centerIcon">): "startIcon" | "centerIcon" | undefined {
+  const set = (i: Mapping["startIcon"]) => (i?.image.link ? i.position : undefined);
+  const end = set(m.fixedIcon);
+  const start = set(m.startIcon);
+  const center = set(m.centerIcon);
+  if (start && start === end) return "startIcon";
+  if (center && (center === end || center === start)) return "centerIcon";
+  return undefined;
+}
+
+/** The name of a fixed icon that is set: the name of its uploaded image, or the letter of a default image (#111). */
 export const endIconName = (end: Mapping["fixedIcon"] | undefined) =>
   end?.image.link ? (end.name ?? /^\/participant\/images\/(\w+)\.png$/.exec(end.image.link)?.[1]) : undefined;
 
-/** The icon ticked "Use" that has the image (#272) or the name (#111) of the fixed or start icon `end`, or undefined. */
+/** The start or center icon with the name of another fixed icon but not its image, which `sameFixedImage` refuses, or undefined. */
+export function sameFixedName(m: Pick<Mapping, "fixedIcon" | "startIcon" | "centerIcon">): "startIcon" | "centerIcon" | undefined {
+  if (sameFixedImage(m)) return undefined;
+  const end = endIconName(m.fixedIcon);
+  const start = endIconName(m.startIcon);
+  const center = endIconName(m.centerIcon);
+  if (start && start === end) return "startIcon";
+  if (center && (center === end || center === start)) return "centerIcon";
+  return undefined;
+}
+
+/** The icon ticked "Use" that has the image (#272) or the name (#111) of the fixed icon `end`, or undefined. */
 export const iconWithImage = (m: Mapping, end: Mapping["fixedIcon"] | undefined) =>
   end?.image.link ? m.icons.find((i) => i.use && (i.image.link === end.image.link || i.name === endIconName(end))) : undefined;
 
@@ -333,8 +387,8 @@ export const sameIconMessage = (n: 1 | 2, name: string) => `Mapping Screen ${n} 
 export const noImageMessage = (n: 1 | 2, icon: number) => `Icon ${icon} of Mapping Screen ${n} has no image. Please choose an image or delete the icon.`;
 
 /**
- * The first Mapping screen with an icon without an image or two icons of the same name (#111), or whose fixed or start icon is also one
- * of its icons (#272), as a message, or null. Results and canvas positions are matched to icons by name. Icons not ticked "Use" count for the name too, so ticking
+ * The first Mapping screen with an icon without an image or two icons of the same name (#111), fixed icons included, or whose fixed
+ * icon is also one of its icons (#272), as a message, or null. Results and canvas positions are matched to icons by name. Icons not ticked "Use" count for the name too, so ticking
  * one later can't make a duplicate. Checked when saving rather than in `studySettings`, so studies saved with such icons keep loading and
  * keep working for participants.
  */
@@ -345,8 +399,10 @@ export function mappingIconError(s: Pick<StudySettings, "mapping1" | "mapping2">
     const names = m?.icons.map((i) => i.name) ?? [];
     const twice = names.find((name, i) => names.indexOf(name) !== i);
     if (twice !== undefined) return sameIconMessage(n, twice);
-    const icon = m && (iconWithImage(m, m.fixedIcon) ?? iconWithImage(m, m.startIcon));
+    const icon = m && (iconWithImage(m, m.fixedIcon) ?? iconWithImage(m, m.startIcon) ?? iconWithImage(m, m.centerIcon));
     if (icon) return sameIconMessage(n, icon.name);
+    const fixed = m && sameFixedName(m);
+    if (fixed) return sameIconMessage(n, endIconName(m[fixed])!);
   }
   return null;
 }
@@ -386,7 +442,7 @@ export const DEFAULT_MEDIA = {
 
 // Default texts of the direction check (#36).
 export const DEFAULT_DIRECTION_ERROR_MESSAGE = "Arrows can't point to the start icon or away from the end icon.";
-export const DEFAULT_PATH_ERROR_MESSAGE = "Please connect the start icon to the end icon through your model before you continue.";
+export const DEFAULT_PATH_ERROR_MESSAGE = "Please connect the start icon to the end icon in your model before you continue.";
 // Shown on a wrong practice answer with fail audio after the participant turned the sound off, when the researcher left the warning text empty (#295).
 export const DEFAULT_PRACTICE_FAIL_TEXT = "That is not the right answer yet. Please try again.";
 
@@ -402,11 +458,11 @@ export const defaultMappingIcons = (): MappingIcon[] =>
 
 /**
  * The icon "Add icon" adds to a Mapping screen (#111): the first default icon whose name is not yet on the screen nor the name of the
- * fixed or start icon, with its own image and audio. When every default is taken, an icon without an image, which can't be saved until
+ * fixed icons, with its own image and audio. When every default is taken, an icon without an image, which can't be saved until
  * the researcher picks one, so it never shows participants a second icon that looks like another.
  */
-export const newIcon = (m: Pick<Mapping, "icons" | "fixedIcon" | "startIcon">): MappingIcon => {
-  const names = new Set([...m.icons.map((i) => i.name), endIconName(m.fixedIcon), endIconName(m.startIcon)]);
+export const newIcon = (m: Pick<Mapping, "icons" | "fixedIcon" | "startIcon" | "centerIcon">): MappingIcon => {
+  const names = new Set([...m.icons.map((i) => i.name), endIconName(m.fixedIcon), endIconName(m.startIcon), endIconName(m.centerIcon)]);
   return defaultMappingIcons().find((d) => !names.has(d.name)) ?? { name: "", image: { link: "" }, use: true };
 };
 
@@ -415,6 +471,7 @@ export const newMapping = (): Mapping => ({
   video: { link: DEFAULT_MEDIA.mappingVideo },
   fixedIcon: { image: { link: DEFAULT_MEDIA.fixedIconImage }, position: "right-center", movable: false },
   startIcon: { image: { link: "" }, position: "left-center", movable: false },
+  centerIcon: { image: { link: "" }, position: "center", movable: false },
   directionCheck: false,
   randomizedIcons: false,
   // Y is the default fixed icon, so it is left out of the icons (#272).
@@ -448,7 +505,7 @@ export const newBarChart = (): BarChartDraft => ({
 /** Settings as edited in Study creation, before validation. */
 export type StudyDraft = Omit<StudySettings, "barChart"> & { barChart: BarChartDraft | null };
 
-// As in the reference version, a new study starts with both Mapping screens and the bar chart on.
+// Most studies use only Mapping screen 1, so a new study starts with Mapping screen 2 and the bar chart off (#402).
 export const newStudy = (): StudyDraft => ({
   topic: "",
   description: "",
@@ -456,8 +513,8 @@ export const newStudy = (): StudyDraft => ({
   consentLink: "",
   survey: "",
   mapping1: newMapping(),
-  mapping2: newMapping(),
-  barChart: newBarChart(),
+  mapping2: null,
+  barChart: null,
   positiveArrows: false,
   negativeArrows: false,
   doubleHeadedArrows: false,
@@ -465,9 +522,10 @@ export const newStudy = (): StudyDraft => ({
   customIcons: false,
   placeIcons: "drag",
   wheelZoom: true,
-  instructionAudio: false,
-  directionErrorMessage: DEFAULT_DIRECTION_ERROR_MESSAGE,
-  pathErrorMessage: DEFAULT_PATH_ERROR_MESSAGE,
+  instructionAudio: true,
+  // Empty, so Study creation shows the default texts in grey and participants get them (#404).
+  directionErrorMessage: "",
+  pathErrorMessage: "",
   introduction: { video: { link: DEFAULT_MEDIA.introductionVideo }, audio: { link: DEFAULT_MEDIA.introductionAudio }, message: "" },
   practice: { audio: { link: DEFAULT_MEDIA.practiceAudio }, failAudio: { link: DEFAULT_MEDIA.practiceFailAudio }, failFeedback: "audio", failText: "", activated: true },
   thankYou: { audio: { link: DEFAULT_MEDIA.thankYouAudio }, message: "" },

@@ -9,13 +9,16 @@ import {
   canvasSettings,
   connectionGeometry,
   factorSettings,
+  fixedIconPlace,
   LARGE_CANVAS,
+  leftPanelDivider,
   mappingButtonPlaces,
   outsideMappingArea,
   panelRects,
   rightPanelLayout,
   type ArrowFlags,
   type ButtonName,
+  type FixedPosition,
   type MappingType,
   type XY,
 } from "./geometry.ts";
@@ -100,8 +103,9 @@ export function mappingSvg(o: MappingSvgOptions): string {
   const parts: string[] = [`<rect width="${num(width)}" height="${num(height)}" fill="white"/>`];
 
   for (const p of panelRects(cs)) parts.push(`<rect x="${num(p.left)}" y="0" width="${num(p.width)}" height="${num(height)}" fill="${p.fill}"/>`);
-  const divider = rightPanelLayout(cs).divider;
-  parts.push(`<rect x="${num(divider.left)}" y="${num(divider.top)}" width="${num(divider.width)}" height="1" fill="${divider.color}"/>`);
+  const panel = rightPanelLayout(cs);
+  for (const divider of [panel.divider, panel.handDivider, ...(o.showPrevious ? [leftPanelDivider(cs)] : [])])
+    parts.push(`<rect x="${num(divider.left)}" y="${num(divider.top)}" width="${num(divider.width)}" height="1" fill="${divider.color}"/>`);
 
   as.used.forEach((weight, i) => {
     const pos = as.positions[i]!;
@@ -161,10 +165,14 @@ export interface PracticeHelpOptions {
   /** Image of the fixed icon, "" for none. */
   fixedIcon: string;
   fixedIconName: string;
+  /** The chosen position of the fixed icon, absent for none. */
+  fixedIconPosition?: FixedPosition;
   /** Where the researcher put the icons, as a fraction of the drawing area. */
   positions: Record<string, XY>;
   solution: [string, string, number][];
   arrows: ArrowFlags;
+  /** The window the participant draws in: the arrows get the size they have there next to the icons (#367). */
+  window?: { width: number; height: number };
 }
 
 /**
@@ -180,12 +188,19 @@ export const PRACTICE_HELP_WINDOW = { width: 1280, height: 576 };
  */
 export function practiceHelpSvg(o: PracticeHelpOptions): string {
   const cs = canvasSettings(PRACTICE_HELP_WINDOW.width, PRACTICE_HELP_WINDOW.height);
-  const size = factorSettings(cs, "practiceMapping", o.icons.length).iconSize;
+  const fs = factorSettings(cs, "practiceMapping", o.icons.length, false, true);
+  const size = fs.iconSize;
   const half = { x: size / 2, y: size / 2 };
-  const as = arrowSettings(cs, "practiceMapping", o.arrows, true);
+  // The icons scale with the width of the window and the arrows with its height, so the arrows of the participant's window are scaled with its icons.
+  const win = o.window ?? PRACTICE_HELP_WINDOW;
+  const winCs = canvasSettings(win.width, win.height);
+  const k = size / factorSettings(winCs, "practiceMapping", o.icons.length, false, true).iconSize;
+  const as = arrowSettings(winCs, "practiceMapping", o.arrows, true);
   const images = new Map(o.icons.map((i) => [i.name, i.image]));
   if (o.fixedIcon) images.set(o.fixedIconName, o.fixedIcon);
   const at = (name: string): XY | undefined => {
+    // Not from `positions`: a task saved before #347 has a center position there at three quarters of the height.
+    if (o.fixedIcon && name === o.fixedIconName && o.fixedIconPosition) return fixedIconPlace(fs, o.fixedIconPosition);
     const p = o.positions[name];
     // A solution drawn on the higher canvas before #283 can have an icon too close to the bottom for this image.
     return p && { x: cs.leftSideWidth + p.x * cs.availableWidth, y: Math.min(Math.max(p.y * cs.h, size / 2), cs.h - size / 2) };
@@ -203,8 +218,8 @@ export function practiceHelpSvg(o: PracticeHelpOptions): string {
     const to = at(toName);
     const lineWidth = as.lineWidth[weight];
     if (!from || !to || lineWidth === undefined || (from.x === to.x && from.y === to.y)) continue;
-    const g = connectionGeometry(from, to, half, half, as.margin, as.minLength);
-    const drawn = arrow(g.start, g.length, as.headSize, lineWidth, weight, arrowLabel(weight, as.used), 1);
+    const g = connectionGeometry(from, to, half, half, as.margin * k, as.minLength * k);
+    const drawn = arrow(g.start, g.length, as.headSize * k, lineWidth * k, weight, arrowLabel(weight, as.used), 1, k);
     parts.push(`<g transform="rotate(${num(g.angle)} ${num(g.start.x)} ${num(g.start.y)})">${drawn}</g>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${num(cs.leftSideWidth)} 0 ${num(cs.availableWidth)} ${num(cs.h)}">${parts.join("")}</svg>`;

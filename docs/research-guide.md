@@ -18,8 +18,8 @@ The **admin site** is where researchers work. The **participant app** is what pa
 
 ![Login](research-guide/login.png)
 
-- **Register** with your email address and a password. You get an email with a verification link; the link is valid for 2 hours. After verifying, log in.
-- **Forgot your password?** Request a reset link on the login page. It is also valid for 2 hours.
+- **Register** with your email address and a password. You get an email with a verification link; the link is valid for 24 hours. After verifying, log in.
+- **Forgot your password?** Request a reset link on the login page. It is also valid for 24 hours.
 - You stay logged in for 2 hours.
 - Each account has its own media, studies and Practice tasks. Colleagues cannot see each other's studies; to work on one study together, share one account.
 - **Account, Cancel account** deletes the account with all its media, studies and participant data. This cannot be undone: download the data first.
@@ -38,11 +38,11 @@ Images (icons), audio and video are uploaded once under **Media** and can then b
 
 ![Upload form](research-guide/media-upload.png)
 
-Media can also be uploaded while creating a study, with **Upload media** at the top of Study creation.
+Media can also be uploaded while creating a study or a Practice task, with **Upload media** at the top of Study creation and of the Practice task editor.
 
 ## Creating a study
 
-Go to **Studies** and choose **Add new study**. Study creation is one long page; **Create study** at the bottom saves it (**Update study** when you edit one). Required fields that are missing are marked in red when you save.
+Go to **Studies** and choose **Add new study**. Study creation is one long page; **Create study** at the top or the bottom saves it (**Update study** when you edit one). Required fields that are missing are marked in red when you save.
 
 ![Study creation, general settings](research-guide/study-creation-settings.png)
 
@@ -50,17 +50,18 @@ General settings, from top to bottom:
 
 - **Name** and **Description**: for yourself, shown in the Study Overview.
 - **Consent Text**, or a **Link to external consent page**: shown before the study starts. Participants who decline end the study. Leave both empty to skip consent.
-- **Welcome message** and **End of study message**: the first and last screen.
+- **Consent audio**: optional, an audio file that plays on the consent page. There is no default.
+- **Welcome message** and **End of study message**: the text on the first and last screen. Both are optional: without a text the first screen shows only the Start button, and the last screen only the survey link, if there is one, and the line that the study is complete.
 - **Survey**: a link to a survey that opens after the study. The participant ID is added to the link, so survey answers can be matched to the M-Tool data. Put `{USER_ID}` in the link to place it yourself, for example `https://survey.example.org/?participant={USER_ID}`.
 - **Screens**: Mapping screen 1, Mapping screen 2 and the Bar chart screen. At least one.
 - **Arrows** and **Arrow strength**: which arrows participants can draw (neutral, positive and negative, double-headed) and whether they choose a strength of 1, 2 or 3.
-- **Placing icons**: participants drag icons onto the canvas, or click an icon and then a spot.
+- **Placing icons**: participants drag icons onto the canvas, or click an icon and then a spot. They put an icon back in the left panel the same way: by dragging it there, or by clicking it and then an empty spot in the left panel. Like the bin, that also removes its arrows and deletes a concept the participant added.
 - **Custom concepts**: participants can add concepts of their own next to the icons.
 - **Zoom**: whether the mouse wheel zooms. The zoom buttons always work.
-- **Instruction audio**: whether the audio of each screen starts by itself. Otherwise participants turn the sound on themselves.
+- **Instruction audio**: whether the audio of each screen starts by itself, on in a new study. Otherwise participants turn the sound on themselves.
 - **Wrong direction message** and **Missing path message**: the messages of the direction check (see Mapping screens). Leave empty for the default text.
-- **Hover labels**: the texts participants see when they hover over the buttons of the right panel. Fill them in for a study in another language; empty fields keep the English default shown in grey.
-- **Skip practice**, and the settings of the Practice task: what happens on a wrong answer (fail audio or a warning text), a help text, and which Practice task to use (see [Practice tasks](#practice-tasks)).
+- **Hover labels**: the texts participants see when they hover over the buttons of the right panel. Fill them in for a study in another language; empty fields keep the English default shown in grey. Of the arrows, only those participants can get are listed: the ones chosen under Arrows and Arrow strength, and the ones of the Practice task unless it is skipped. The default Practice task always uses the neutral arrows with a strength. A label is kept when its arrow is no longer listed, and is back when the arrow is.
+- **Skip practice**, and the settings of the Practice task: what happens on a wrong answer (fail audio or a warning text), a written task instruction, and which Practice task to use (see [Practice tasks](#practice-tasks)).
 
 **Videos And Audio**: the welcome audio, the instruction before each screen (a video, a text, or nothing), and the audio of each screen. **Default** uses the M-Tool video or audio of the reference version.
 
@@ -68,9 +69,9 @@ Each Mapping screen has its own section:
 
 ![Study creation, Mapping screen](research-guide/study-creation-mapping.png)
 
-- **Task reminder**: a text that opens when the screen opens; participants can open it again with a button.
+- **Written task instruction**: a text that opens when the screen opens; participants can open it again with the Written task instruction icon.
 - **FAQ**: questions and answers participants can open on the screen.
-- **Fixed icon** and **Start icon**: icons that are already on the canvas. With both, participants build a model from the start icon to the fixed (end) icon; **Arrow direction** then checks that arrows lead from start to end.
+- **Fixed icon start**, **Fixed icon center** and **Fixed icon end**: icons that are already on the canvas, at the left, in the middle and at the right, each at the top, center or bottom. With a start and an end icon, participants build a model from the start icon to the end icon; **Arrow direction** then checks that arrows lead from start to end. The center icon is neither start nor end.
 - **Randomize icons**: every participant gets the icons in another order.
 - The **icon table**: each row is an icon in the left panel. Choose its image, optionally an audio explanation and a hover label, and tick **Use?** to include it. **Add icon** adds a row.
 
@@ -114,7 +115,7 @@ The buttons of a study in the **Study Overview**: edit, download data, study lin
 
 The download button of a study shows how many sessions are completed and incomplete, and offers:
 
-- **Study data**: a CSV file with one row per arrow a participant drew (`From`, `To`, `Weight`) and one per bar of the bar chart, with the participant ID (`User_ID`), the screen (`Type`) and start times and durations. It starts with the columns of the reference version of M-Tool, so the existing R script for M-Tool data works on it. Added at the end: `From_Custom` and `To_Custom` (whether an end of the arrow is a concept the participant added) and `Finished_At` (when the participant submitted the study).
+- **Study data**: a CSV file with one row per arrow a participant drew (`From`, `To`, `Weight`) and one per bar of the bar chart, with the participant ID (`User_ID`), the screen (`Type`) and start times and durations. It starts with the columns of the reference version of M-Tool, so the existing R script for M-Tool data works on it. Added at the end: `From_Custom` and `To_Custom` (whether an end of the arrow is a concept the participant added) and `Finished_At` (when the participant submitted the study). All times (`Total_Start`, `Start mapping screen` and `Finished_At`) are in UTC, not in the time zone of the participant, for example `Wed Sep 21 08:15:03 UTC 2022`. If the start of a screen was saved without a time zone, it is in the file as it was saved.
 - **Screenshots**: a zip file with an image of each Mapping screen of each session, as the participant left it.
 
 Incomplete sessions are participants who did not reach the end of the study. Their answers up to that point are in the data.
@@ -137,7 +138,7 @@ The texts of the website are part of the program code, in the GitHub repository.
 
 The manual (PDF) and the M-Tool website at https://m-tool.org are not part of this repository. They are updated where they are hosted; the welcome page only links to them. To point to a new manual, change the link in `home.tsx`.
 
-Texts that belong to a single study (consent, welcome and end messages, task reminders, FAQ, hover labels) are not in the code: change them in Study creation.
+Texts that belong to a single study (consent, welcome and end messages, written task instructions, FAQ, hover labels) are not in the code: change them in Study creation.
 
 ### How to change a text
 

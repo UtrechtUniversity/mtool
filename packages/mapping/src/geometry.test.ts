@@ -9,6 +9,8 @@ import {
   arrowSettings,
   axisOutline,
   axisSettings,
+  backInLeftPanel,
+  barChartPanelLayout,
   boxToView,
   canvasSettings,
   clearOfLeftPanel,
@@ -16,11 +18,14 @@ import {
   connectionGeometry,
   factorPositions,
   factorSettings,
+  fixedIconPlace,
   freeSpot,
   fromView,
   mappingButtonPlaces,
   LARGE_CANVAS,
+  leftPanelDivider,
   NO_ZOOM,
+  offeredArrowLabels,
   outsideMappingArea,
   relativeToMappingArea,
   rightPanelLayout,
@@ -92,7 +97,25 @@ describe("arrows", () => {
   it("gives every arrow button a label the researcher can set (#300)", () => {
     const offers = [[1], [1, 0], [3, 2, 1], [3, 2, 1, 0], [1, -1], [1, 0, -1], [3, 2, 1, -1, -2, -3], [3, 2, 1, 0, -1, -2, -3]];
     const keys = new Set(offers.flatMap((used) => used.map((w) => arrowLabelKey(w, used))));
-    expect([...keys].sort()).toEqual(BUTTON_LABEL_KEYS.filter((k) => !["replay", "reminder", "question", "sound", "bin"].includes(k)).sort());
+    expect([...keys].sort()).toEqual(BUTTON_LABEL_KEYS.filter((k) => !["replay", "reminder", "question", "faq", "sound", "bin"].includes(k)).sort());
+  });
+
+  it("lists the labels of the arrow buttons participants of a study can get (#350)", () => {
+    const labels = (...args: Parameters<typeof offeredArrowLabels>) => [...offeredArrowLabels(...args)];
+    const neutral = { ...none, usePositiveArrows: true };
+    const unweighted = { ...neutral, useWeightedArrows: false };
+    const signed = { ...neutral, useNegativeArrows: true };
+    const strengths = ["strongInfluence", "mediumInfluence", "weakInfluence"];
+    expect(labels(neutral, null)).toEqual(strengths);
+    expect(labels(unweighted, null)).toEqual(["arrow"]);
+    expect(labels({ ...unweighted, useDoubleHeadedArrows: true }, null)).toEqual(["arrow", "doubleHeadedArrow"]);
+    expect(labels({ ...signed, useWeightedArrows: false }, null)).toEqual(["positiveArrow", "negativeArrow"]);
+    expect(labels(signed, null)).toEqual(["positiveArrow3", "positiveArrow2", "positiveArrow1", "negativeArrow1", "negativeArrow2", "negativeArrow3"]);
+    // The default Practice task has the neutral strengths whatever the study's arrows, an own one has its own arrows.
+    expect(labels(neutral, "default")).toEqual(strengths);
+    expect(labels(unweighted, "default")).toEqual(["arrow", ...strengths]);
+    expect(labels({ ...signed, useWeightedArrows: false }, "default")).toEqual(["positiveArrow", "negativeArrow", ...strengths]);
+    expect(labels(unweighted, { ...signed, useDoubleHeadedArrows: true, useWeightedArrows: false })).toEqual(["arrow", "positiveArrow", "doubleHeadedArrow", "negativeArrow"]);
   });
 
   it("starts an arrow at the edge of the icon and points at the other", () => {
@@ -196,16 +219,66 @@ describe("layout", () => {
     expect(clearOfLeftPanel(cs, 50, { x: 900, y: 400 })).toEqual({ x: 900, y: 400 });
   });
 
-  it("places the fixed icon at seven distinct positions in the drawing area", () => {
+  it("puts an icon back in the left panel only when its centre is more than a quarter of an icon past the edge (#356)", () => {
+    for (const [w, h] of [[1280, 720], [1920, 945], [1024, 768]]) {
+      const cs = canvasSettings(w!, h!);
+      for (const n of [3, 16, 40]) {
+        const { iconSize, initialFactorPositions } = factorSettings(cs, "mapping1", n);
+        const back = (x: number, y = cs.h / 2) => backInLeftPanel(cs, iconSize, { x, y });
+        expect(back(cs.leftSideWidth + 1)).toBe(false);
+        expect(back(cs.leftSideWidth - iconSize / 4 + 1)).toBe(false);
+        expect(back(cs.leftSideWidth - iconSize / 4 - 1)).toBe(true);
+        // Also in the column next to the edge, an icon dropped on its own place goes back.
+        for (const p of initialFactorPositions) expect(back(p.x, p.y)).toBe(true);
+        // Released outside the window.
+        expect(back(-1)).toBe(false);
+        expect(back(50, -1)).toBe(false);
+        expect(back(50, cs.h + 1)).toBe(false);
+      }
+    }
+  });
+
+  it("places the fixed icons at nine distinct positions in the drawing area (#365)", () => {
     const cs = canvasSettings(1280, 720);
     const fs = factorSettings(cs, "mapping1", 16);
     const points = Object.values(fs.fixedFactorPositions);
-    expect(points).toHaveLength(7);
-    expect(new Set(points.map((p) => `${p.x},${p.y}`)).size).toBe(7);
+    expect(points).toHaveLength(9);
+    expect(new Set(points.map((p) => `${p.x},${p.y}`)).size).toBe(9);
     for (const p of points) expect(outsideMappingArea(cs, fs.iconSize, p)).toBe(false);
     expect(fs.fixedFactorPositions["top-left"].y).toBeLessThan(fs.fixedFactorPositions["left-center"].y);
     expect(fs.fixedFactorPositions["bottom-right"].y).toBeGreaterThan(fs.fixedFactorPositions["right-center"].y);
     expect(fs.fixedFactorPositions["right-center"]).toEqual({ x: fs.xFixedFactor.right, y: cs.h / 2 });
+    expect(fs.fixedFactorPositions["top-center"]).toEqual({ x: fs.xFixedFactor.center, y: fs.fixedFactorPositions["top-left"].y });
+    expect(fs.fixedFactorPositions["bottom-center"]).toEqual({ x: fs.xFixedFactor.center, y: fs.fixedFactorPositions["bottom-right"].y });
+  });
+
+  it("places a chosen center position of a Practice task at half the height, and the fixed icon without a position at three quarters (#347)", () => {
+    const cs = canvasSettings(1280, 720);
+    const fs = factorSettings(cs, "practiceMapping", 2, false, true);
+    for (const [position, x] of [["left-center", fs.xFixedFactor.left], ["center", fs.xFixedFactor.center], ["right-center", fs.xFixedFactor.right]] as const) {
+      expect(fixedIconPlace(fs, position)).toEqual({ x, y: 360 });
+    }
+    expect(fixedIconPlace(fs)).toEqual({ x: fs.xFixedFactor.right, y: 540 });
+  });
+
+  it("places the fixed icon of the default Practice task halfway between its help image and the bottom of the canvas (#401)", () => {
+    const cs = canvasSettings(1280, 720);
+    const fs = factorSettings(cs, "practiceMapping", 5);
+    const imageBottom = cs.practiceImageMargin + fs.practiceImageHeight;
+    const { y } = fixedIconPlace(fs);
+    expect(y - imageBottom).toBeCloseTo(cs.h - y, 6);
+  });
+
+  it("gives the default Practice task the icon size of a Mapping screen with the default icons, and a help image with a smiley that large (#401)", () => {
+    for (const [w, h] of [[1280, 720], [1536, 756], [1920, 945], [1024, 768], [1024, 1366]]) {
+      const cs = canvasSettings(w!, h!);
+      const practice = factorSettings(cs, "practiceMapping", 5);
+      expect(practice.iconSize).toBe(factorSettings(cs, "mapping1", 15).iconSize);
+      // The smiley of the help image is 284 of its 1023 px high, the one on the canvas 94 of 100 px.
+      expect((practice.practiceImageHeight * 284) / 1023).toBeCloseTo(practice.iconSize * 0.94, 6);
+      expect(factorSettings(cs, "practiceMapping", 18).iconSize).toBe(factorSettings(cs, "mapping1", 18).iconSize);
+      expect(factorSettings(cs, "practiceMapping", 5, false, true).iconSize).toBe(factorSettings(cs, "mapping1", 5).iconSize);
+    }
   });
 
   it("gives a position relative to the drawing area, whatever the window size", () => {
@@ -228,6 +301,8 @@ describe("layout", () => {
         // Replay and question side by side, symmetric around the middle of the panel.
         expect(buttons.replay!.at.y).toBe(buttons.question!.at.y);
         expect(buttons.replay!.at.x - left).toBeCloseTo(cs.w - buttons.question!.at.x);
+        // As much space between them as at the panel's edges (#361).
+        expect(buttons.question!.at.x - buttons.replay!.at.x - panel.iconSize).toBeCloseTo(buttons.replay!.at.x - panel.iconSize / 2 - left);
         // From the top (#230): replay and question, the bin, the border, the arrows.
         const rowTop = buttons.replay!.at.y - buttons.replay!.size / 2;
         expect(rowTop).toBeGreaterThan(0);
@@ -252,6 +327,76 @@ describe("layout", () => {
         expect(as.positions[0]!.y - as.headSize / 2).toBeGreaterThan(panel.arrowsTop);
         expect(as.positions.at(-1)!.y).toBeLessThan(buttons.next!.at.y - cs.buttonSize / 2);
       }
+    }
+  });
+
+  it("puts a soft border between the arrows and the Next hand, and between the Previous hand and the icons (#399)", () => {
+    const all = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true };
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600], [1280, 600], [1920, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      for (const extraRow of [false, true]) {
+        const panel = rightPanelLayout(cs, extraRow, extraRow);
+        const buttons = mappingButtonPlaces(cs, true, extraRow, extraRow);
+        // Looks the same as the border between the icons and the arrows.
+        expect({ ...panel.handDivider, top: 0 }).toEqual({ ...panel.divider, top: 0 });
+        expect(panel.handDivider.top).toBeLessThan(buttons.next!.at.y - buttons.next!.size / 2);
+        expect(panel.arrowsBottom).toBeLessThan(panel.handDivider.top);
+        const as = arrowSettings(cs, "mapping1", all, false, extraRow, extraRow);
+        expect(as.positions.at(-1)!.y + (as.headSize * as.buttonScale) / 2).toBeLessThanOrEqual(panel.arrowsBottom);
+
+        const left = leftPanelDivider(cs);
+        expect(left.color).toBe(panel.divider.color);
+        expect(left.left).toBeCloseTo(cs.leftSideWidth - (left.left + left.width));
+        expect(left.left).toBeCloseTo(panel.divider.left - (cs.w - cs.rightSideWidth));
+        expect(left.top).toBeGreaterThan(buttons.previous!.at.y + buttons.previous!.size / 2);
+        for (const n of [3, 15]) {
+          for (const newConcept of [false, true]) {
+            const fs = factorSettings(cs, "mapping1", n, newConcept);
+            const firstIconTop = fs.newConceptBox?.y ?? fs.initialFactorPositions[0]!.y - fs.iconSize / 2;
+            // In a short, wide window with many icons the hand itself comes up to the first row.
+            if (buttons.previous!.size + cs.buttonSize / 4 < firstIconTop) expect(left.top).toBeLessThan(firstIconTop);
+          }
+        }
+      }
+    }
+  });
+
+  it("centres the arrow buttons between the function icons and the Next hand, for every choice of arrows (#400)", () => {
+    const flags = [
+      { usePositiveArrows: true, useNegativeArrows: false, useDoubleHeadedArrows: false, useWeightedArrows: false },
+      { usePositiveArrows: true, useNegativeArrows: false, useDoubleHeadedArrows: false, useWeightedArrows: true },
+      { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true },
+      { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: true, useWeightedArrows: true },
+      { usePositiveArrows: false, useNegativeArrows: false, useDoubleHeadedArrows: true, useWeightedArrows: false },
+    ];
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600], [1280, 600], [1920, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      for (const extraRow of [false, true]) {
+        const panel = rightPanelLayout(cs, extraRow, extraRow);
+        for (const mappingType of ["mapping1", "practiceMapping"] as const) {
+          for (const f of flags) {
+            const as = arrowSettings(cs, mappingType, f, true, extraRow, extraRow);
+            const above = arrowButtonsAbove(as.used, as.lineWidth, as.headSize);
+            const first = as.positions[0]!.y;
+            const last = as.positions.at(-1)!.y;
+            // Moved down only when the label of the first one would otherwise reach above the border (#230).
+            if (first - above > panel.arrowsTop + 0.01) expect((first + last) / 2).toBeCloseTo((panel.arrowsTop + panel.arrowsBottom) / 2);
+            expect(first - above).toBeGreaterThanOrEqual(panel.arrowsTop - 0.01);
+            expect(last + (as.headSize * as.buttonScale) / 2).toBeLessThanOrEqual(panel.arrowsBottom);
+          }
+        }
+      }
+    }
+  });
+
+  it("puts replay and sound of the bar chart in the first two places of the right panel of a Mapping screen (#368)", () => {
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 945], [700, 600], [1920, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      const mapping = mappingButtonPlaces(cs, true);
+      const { iconSize, replay, sound } = barChartPanelLayout(cs);
+      expect({ size: iconSize, at: replay }).toEqual(mapping.replay);
+      expect({ size: iconSize, at: sound }).toEqual(mapping.question);
+      expect(sound.y + iconSize / 2).toBeLessThan(cs.h - cs.buttonSize);
     }
   });
 

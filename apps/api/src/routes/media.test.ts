@@ -1,3 +1,4 @@
+import { UNSUPPORTED_MEDIA_MESSAGE } from "@mtool/schemas";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "../db/client.ts";
 import { validSettings } from "../fixtures.ts";
@@ -32,7 +33,7 @@ describe.runIf(process.env.DATABASE_URL)("media", () => {
 
   it("uploads, lists, serves publicly and deletes a file", async () => {
     const { cookie, id } = await loggedIn(t);
-    const res = await upload(cookie, { name: "fish", type: "image", note: "a note" }, png);
+    const res = await upload(cookie, { name: "fish", note: "a note" }, png);
     expect(res.statusCode).toBe(200);
     const entry = res.json();
     expect(entry).toMatchObject({ name: "fish", type: "image", note: "a note", filename: "fish stock.png", link: `/api/files/${id}/fish%20stock.png` });
@@ -50,21 +51,20 @@ describe.runIf(process.env.DATABASE_URL)("media", () => {
 
   it("refuses duplicates, missing fields and too large files", async () => {
     const { cookie } = await loggedIn(t);
-    await upload(cookie, { name: "fish", type: "image" }, png);
-    expect((await upload(cookie, { name: "fish", type: "image" }, { ...png, name: "other.png" })).json().message).toBe(
+    await upload(cookie, { name: "fish" }, png);
+    expect((await upload(cookie, { name: "fish" }, { ...png, name: "other.png" })).json().message).toBe(
       "User media with given name and type has already been uploaded!",
     );
-    expect((await upload(cookie, { name: "other", type: "image" }, png)).json().message).toBe("User media with given name has already been uploaded!");
-    expect((await upload(cookie, { name: "", type: "image" }, { ...png, name: "x.png" })).statusCode).toBe(400);
-    expect((await upload(cookie, { name: "x", type: "text" }, { ...png, name: "x.png" })).statusCode).toBe(400);
-    const big = await upload(cookie, { name: "big", type: "video" }, { name: "big.mp4", content: Buffer.alloc(5000) });
+    expect((await upload(cookie, { name: "other" }, png)).json().message).toBe("User media with given name has already been uploaded!");
+    expect((await upload(cookie, { name: "" }, { ...png, name: "x.png" })).statusCode).toBe(400);
+    const big = await upload(cookie, { name: "big" }, { name: "big.mp4", content: Buffer.alloc(5000) });
     expect(big.statusCode).toBe(403);
     expect(big.json().message).toBe("Media file is too large. Allowed are 0.001 Mb.");
   });
 
   it("refuses to delete a file that a study uses, and other researchers' files", async () => {
     const { cookie } = await loggedIn(t);
-    const entry = (await upload(cookie, { name: "welcome", type: "audio" }, { name: "welcome.mp3", content: Buffer.from("x") })).json();
+    const entry = (await upload(cookie, { name: "welcome" }, { name: "welcome.mp3", content: Buffer.from("x") })).json();
     const settings = validSettings();
     settings.introduction.audio = { link: entry.link };
     await t.app.inject({ method: "POST", url: "/api/studies", payload: { settings }, headers: { cookie } });
@@ -76,10 +76,32 @@ describe.runIf(process.env.DATABASE_URL)("media", () => {
     expect((await t.app.inject({ method: "GET", url: "/api/media", headers: { cookie: other.cookie } })).json()).toEqual([]);
   });
 
+  it("keeps the consent audio of a study: it can't be deleted, and a duplicate and a rename keep it (#366)", async () => {
+    const { cookie } = await loggedIn(t);
+    const entry = (await upload(cookie, { name: "consent", type: "audio" }, { name: "consent.mp3", content: Buffer.from("x") })).json();
+    const settings = validSettings({ consentText: "Do you agree?", consentAudio: { link: entry.link } });
+    const study = (await t.app.inject({ method: "POST", url: "/api/studies", payload: { settings }, headers: { cookie } })).json();
+    const remove = () => t.app.inject({ method: "DELETE", url: `/api/media/${entry.id}`, headers: { cookie } });
+    expect((await remove()).json().message).toBe("Could not delete file! Currently in use in study.");
+
+    const copy = (await t.app.inject({ method: "POST", url: `/api/studies/${study.id}/duplicate`, headers: { cookie } })).json();
+    expect((await t.app.inject({ method: "PATCH", url: `/api/media/${entry.id}`, payload: { name: "renamed" }, headers: { cookie } })).statusCode).toBe(200);
+    for (const id of [study.id, copy.id]) {
+      expect((await t.app.inject({ method: "GET", url: `/api/session-data?study-id=${id}` })).json().consentAudio).toBe(entry.link);
+    }
+
+    // Back to "None" in both studies: the file is free again.
+    for (const s of [study, copy]) {
+      const none = { ...s.settings, consentAudio: undefined };
+      expect((await t.app.inject({ method: "PUT", url: `/api/studies/${s.id}`, payload: { settings: none }, headers: { cookie } })).statusCode).toBe(200);
+    }
+    expect((await remove()).statusCode).toBe(200);
+  });
+
   it("renames a file; studies using it keep working", async () => {
     const { cookie } = await loggedIn(t);
-    const entry = (await upload(cookie, { name: "welcome", type: "audio" }, { name: "welcome.mp3", content: Buffer.from("x") })).json();
-    await upload(cookie, { name: "taken", type: "audio" }, { name: "taken.mp3", content: Buffer.from("x") });
+    const entry = (await upload(cookie, { name: "welcome" }, { name: "welcome.mp3", content: Buffer.from("x") })).json();
+    await upload(cookie, { name: "taken" }, { name: "taken.mp3", content: Buffer.from("x") });
     const settings = validSettings();
     settings.introduction.audio = { link: entry.link };
     const study = (await t.app.inject({ method: "POST", url: "/api/studies", payload: { settings }, headers: { cookie } })).json();
@@ -98,15 +120,17 @@ describe.runIf(process.env.DATABASE_URL)("media", () => {
     expect((await rename("mine", other.cookie)).statusCode).toBe(400);
   });
 
-  it("detects the type from the file unless the researcher chose one", async () => {
+  it("takes the type from the file and refuses an unsupported file", async () => {
     const { cookie } = await loggedIn(t);
     const x = Buffer.from("x");
     expect((await upload(cookie, { name: "icon" }, { name: "Icon.PNG", content: x })).json().type).toBe("image");
     expect((await upload(cookie, { name: "sound" }, { name: "sound.flac", content: x })).json().type).toBe("audio");
     expect((await upload(cookie, { name: "intro" }, { name: "intro.mp4", content: x })).json().type).toBe("video");
-    expect((await upload(cookie, { name: "talk", type: "audio" }, { name: "talk.mp4", content: x })).json().type).toBe("audio");
+    expect((await upload(cookie, { name: "talk", type: "audio" }, { name: "talk.mp4", content: x })).json().type).toBe("video");
+    expect((await upload(cookie, { name: "food" }, { name: "food.m4a", content: x })).json().type).toBe("audio");
     const unknown = await upload(cookie, { name: "notes" }, { name: "notes.txt", content: x });
-    expect(unknown.json().message).toBe("File, name and type are required.");
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json().message).toBe(UNSUPPORTED_MEDIA_MESSAGE);
   });
 
   it("moves a file into a folder and back; name, file name and link stay", async () => {

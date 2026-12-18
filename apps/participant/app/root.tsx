@@ -1,9 +1,12 @@
 import "./app.css";
 import "./tool.css";
+import { startAnalytics } from "@mtool/ui/lib/analytics";
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
 // Importing the study screens here makes the page preload them with the app (#69), instead of
 // discovering their modules one import at a time after the route has loaded.
 import "./routes/study";
+
+startAnalytics();
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (

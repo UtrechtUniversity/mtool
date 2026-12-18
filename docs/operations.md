@@ -47,7 +47,7 @@ All images run as a non-root user with an arbitrary UID in group 0, as OpenShift
 
 ## Configuration
 
-The API is configured with environment variables. The web apps need no configuration. The variables are checked at start; the API does not start with an invalid value and says which one in its log.
+The API is configured with environment variables. The web apps need no configuration, except the optional `GA_MEASUREMENT_ID` below. The variables are checked at start; the API does not start with an invalid value and says which one in its log.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
@@ -57,7 +57,7 @@ The API is configured with environment variables. The web apps need no configura
 | `MEDIA_DIR` | | `media` | Directory of the uploaded files. Set to the mount path of the media volume (`/data/media` in the manifests). |
 | `MAX_FILE_SIZE_MB` | | `100` | Largest file a researcher can upload. The router or ingress must accept uploads of this size too. |
 | `SMTP_URL` | yes in production | | `smtp://user:password@host:587` or `smtps://user:password@host:465`. Without it, emails are not sent but written to the API log. |
-| `MAIL_FROM` | | `M-Tool <m-tool@uu.nl>` | Sender of the account emails. Must be an address the SMTP server may send from. |
+| `MAIL_FROM` | | `M-Tool <m-tool@uu.nl>` | Sender of the account emails. Must be an address the SMTP server may send from. Its address is shown on the pages that say an email was sent. |
 | `COOKIE_SECURE` | yes in production | `false` | `true` when served over HTTPS, so the login cookie is only sent over HTTPS. The base manifest sets it. |
 | `PORT` | | `3000` | Port the API listens on. |
 | `HOST` | | `0.0.0.0` | Address the API listens on. |
@@ -65,6 +65,12 @@ The API is configured with environment variables. The web apps need no configura
 | `DEV_MAILBOX` | never in production | `false` | Shows all sent emails on `/api/dev/mails`, for the automated tests. |
 
 `apps/api/.env.example` holds the same variables for a local installation.
+
+The web images (`mtool-admin` and `mtool-participant`) have one optional variable:
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `GA_MEASUREMENT_ID` | | | Google Analytics measurement ID of a web data stream, `G-XXXXXXXXXX`. Set it on both web containers to track page views of the researcher site and the participant app; a restart is enough, no new image. Empty, the sites load nothing from Google. Page changes within the site are counted by the data stream's enhanced measurement, "Page changes based on browser history events", which is on by default. |
 
 ## Installation on OpenShift
 
@@ -217,7 +223,7 @@ DELETE FROM accounts WHERE email = '<email>';
 
 Its uploaded files remain in `MEDIA_DIR/<account id>/`; delete that directory as well.
 
-Login sessions last 2 hours. Verification and password reset links are valid for 2 hours.
+Login sessions last 2 hours. Verification and password reset links are valid for 24 hours.
 
 ## Troubleshooting
 

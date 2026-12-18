@@ -41,6 +41,11 @@ describe("fallbackLayout", () => {
     expect(withStart.icons.at(-1)).toMatchObject({ name: "X", fixed: true, start: true, ...fs.fixedFactorPositions["top-left"] });
   });
 
+  it("puts the center icon at its position (#365)", () => {
+    const withCenter = fallbackLayout({ ...mapping, centerIcon: "/api/files/a/tree.png", centerIconName: "Tree", centerIconPosition: "bottom-center" }, "mapping1", []);
+    expect(withCenter.icons.at(-1)).toMatchObject({ name: "Tree", fixed: true, center: true, ...fs.fixedFactorPositions["bottom-center"] });
+  });
+
   it("puts icons with arrows in the drawing area, apart from each other and from the fixed icon", () => {
     expect(icon("Y")).toMatchObject({ fixed: true, x: fs.xFixedFactor.right, y: fs.yFixedFactor });
     for (const name of ["A", "C"]) expect(outsideMappingArea(cs, fs.iconSize, icon(name))).toBe(false);
@@ -71,6 +76,14 @@ describe("screenshotSvg", () => {
     const layout = { width: 800, height: 500, icons: [{ name: "X", fixed: true, start: true, x: 300, y: 200, w: 30, h: 40 }] };
     const svg = screenshotSvg({ screen: "mapping1", mapping: { ...mapping, startIcon: "/participant/images/X.png" }, result: { ...result, layout }, arrows, image: (link) => link });
     expect(svg).toContain('href="/participant/images/X.png"');
+  });
+
+  it("takes the image of the center icon for the icon marked as center, and for a center fixed icon saved before #365 by its name", () => {
+    const centered = { ...mapping, fixedIcon: "", centerIcon: "/participant/images/Y.png" };
+    for (const icon of [{ name: "Y", fixed: true, center: true }, { name: "Y", fixed: true }]) {
+      const layout = { width: 800, height: 500, icons: [{ ...icon, x: 300, y: 200, w: 30, h: 40 }] };
+      expect(screenshotSvg({ screen: "mapping1", mapping: centered, result: { ...result, layout }, arrows, image: (link) => link })).toContain('href="/participant/images/Y.png"');
+    }
   });
 
   it("draws the name of an icon whose image is missing (#36)", () => {

@@ -1,13 +1,30 @@
-import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newBarChart, type StudySettings } from "@mtool/schemas";
+import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newBarChart, UNSUPPORTED_MEDIA_MESSAGE, type StudySettings } from "@mtool/schemas";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { click, connect, createStudy, expectPlayed, exportRows, layout, place, played, publicFile, spyOnMedia, studySettings, submit, uploadMedia, waitForCanvas } from "./canvas";
-import { ADMIN, API, apiAccount, mailedLink, PARTICIPANT, uiLogin, uniqueEmail } from "./helpers";
+import { ADMIN, API, apiAccount, buttonsInView, mailedLink, PARTICIPANT, saveStudy, uiLogin, uniqueEmail } from "./helpers";
 
 const image = path.resolve("apps/participant/public/participant/images/food.png");
 const video = path.resolve("apps/participant/public/participant/video/Bar chart tutorial video.mp4");
 const audio = path.resolve("apps/participant/public/participant/audio/food.m4a");
+
+test("a second tap on Sign up while registering shows no error (#427)", async ({ page }) => {
+  const email = uniqueEmail("reg-twice");
+  await page.goto(`${ADMIN}/registration`);
+  await page.getByPlaceholder("Your Email").fill(email);
+  await page.getByPlaceholder("Password", { exact: true }).fill("secret-password");
+  await page.getByPlaceholder("Please re-type password").fill("secret-password");
+  await page.getByRole("checkbox").check();
+  // Two submits a frame apart, like "Go" on the iPad keyboard followed by a tap on Sign up.
+  await page.locator("form").evaluate(async (form: HTMLFormElement) => {
+    form.requestSubmit();
+    await new Promise(requestAnimationFrame);
+    form.requestSubmit();
+  });
+  await expect(page.getByRole("heading", { name: "Thank you for your registration!" })).toBeVisible();
+  await expect(page.getByText("user already exists")).toHaveCount(0);
+});
 
 test("register, verify and log in", async ({ page }) => {
   const email = uniqueEmail("reg");
@@ -21,6 +38,8 @@ test("register, verify and log in", async ({ page }) => {
   await page.getByRole("button", { name: "Sign up" }).click();
   await expect(page.getByRole("heading", { name: "Thank you for your registration!" })).toBeVisible();
   await expect(page.getByText(email)).toBeVisible();
+  await expect(page.getByText("It can take a few minutes before the email arrives.")).toBeVisible();
+  await expect(page.getByText("m-tool@uu.nl")).toBeVisible();
 
   // Through the app's links: a page.goto can collide with a navigation the page is still making.
   await page.getByRole("navigation").getByRole("link", { name: "Log in" }).click();
@@ -30,6 +49,7 @@ test("register, verify and log in", async ({ page }) => {
   await expect(page.getByText("Your account has not been verified!")).toBeVisible();
   await page.getByRole("button", { name: "Resent verification" }).click();
   await expect(page.getByRole("heading", { name: "Resend activation" })).toBeVisible();
+  await expect(page.getByText("m-tool@uu.nl")).toBeVisible();
 
   const link = await mailedLink(page.request, email);
   await page.goto(link);
@@ -45,15 +65,101 @@ test("register, verify and log in", async ({ page }) => {
 
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: "Log out" }).click();
-  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Log in" })).toBeVisible();
   await expect(page).toHaveURL(`${ADMIN}/`);
   await page.getByRole("navigation").getByRole("link", { name: "Studies", exact: true }).click();
   await expect(page.getByText("Sorry, you're not authorized! Please log in!")).toBeVisible();
 });
 
+test("a timed out login asks to log in again and returns to the page (#398)", async ({ page }) => {
+  const { email, password } = await uiLogin(page);
+  const nav = page.getByRole("navigation");
+  const loginAgain = async () => {
+    const box = page.locator("section").filter({ hasText: "Session timed out" });
+    await box.getByPlaceholder("Your Email").fill(email);
+    await box.getByPlaceholder("Your Password").fill(password);
+    await box.getByRole("button", { name: "Log in" }).click();
+  };
+  await nav.getByRole("link", { name: "Media", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Media Overview" })).toBeVisible();
+  await page.context().clearCookies();
+
+  await nav.getByRole("link", { name: "Studies", exact: true }).click();
+  await expect(page.getByText("Your login session has timed out. Please log in again.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Study Overview" })).toBeHidden();
+  await loginAgain();
+  await expect(page.getByRole("heading", { name: "Study Overview" })).toBeVisible();
+  await expect(page).toHaveURL(`${ADMIN}/study/overview`);
+
+  // Unsaved edits are kept while the researcher logs in again.
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByLabel("Name").fill("Kept after timeout");
+  await page.context().clearCookies();
+  await saveStudy(page, "Create study");
+  await expect(page.getByText("Your login session has timed out. Please log in again.")).toBeVisible();
+  // The box is the only notice, without the server's message as an error (#438).
+  await expect(page.getByText("Sorry, you're not authorized! Please log in!")).toHaveCount(0);
+  await loginAgain();
+  await expect(page.getByLabel("Name")).toHaveValue("Kept after timeout");
+  await saveStudy(page, "Create study");
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+});
+
+const loginAfterTimeout = async (page: Page, { email, password }: { email: string; password: string }) => {
+  const box = page.locator("section").filter({ hasText: "Session timed out" });
+  await box.getByPlaceholder("Your Email").fill(email);
+  await box.getByPlaceholder("Your Password").fill(password);
+  await box.getByRole("button", { name: "Log in" }).click();
+};
+
+test("a study opened after the login timed out is loaded after logging in again", async ({ page }) => {
+  const account = await uiLogin(page);
+  await createStudy(page.request, studySettings({ topic: "Opened after timeout", consentText: "Keep this consent" }));
+  await page.goto(`${ADMIN}/study/overview`);
+  const edit = page.getByRole("row", { name: /Opened after timeout/ }).getByRole("link", { name: "Edit study" });
+  await expect(edit).toBeVisible();
+  await page.context().clearCookies();
+  await edit.click();
+  await loginAfterTimeout(page, account);
+  await expect(page.getByLabel("Name")).toHaveValue("Opened after timeout");
+  await saveStudy(page, "Update study");
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  const saved = (await (await page.request.get(`${API}/api/studies`)).json()) as { settings: StudySettings }[];
+  expect(saved[0]!.settings.consentText).toContain("Keep this consent");
+});
+
+test("another account that logs in after a timeout doesn't get the page of the first", async ({ page, playwright }) => {
+  const request = await playwright.request.newContext();
+  const other = await apiAccount(request);
+  await request.dispose();
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByLabel("Name").fill("Draft of the first");
+  await page.context().clearCookies();
+  await saveStudy(page, "Create study");
+  await loginAfterTimeout(page, other);
+  await expect(page.getByRole("heading", { name: "Study Overview" })).toBeVisible();
+  await expect(page).toHaveURL(`${ADMIN}/study/overview`);
+  await page.goBack();
+  await expect(page.getByLabel("Name")).toHaveValue("");
+});
+
+test("a login in another tab also ends the timeout", async ({ page }) => {
+  const account = await uiLogin(page);
+  const nav = page.getByRole("navigation");
+  await page.context().clearCookies();
+  await nav.getByRole("link", { name: "Media", exact: true }).click();
+  await expect(page.getByText("Your login session has timed out. Please log in again.")).toBeVisible();
+  expect((await page.request.post(`${API}/api/login`, { data: account })).ok()).toBe(true);
+  await nav.getByRole("link", { name: "Studies", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Study Overview" })).toBeVisible();
+  await expect(page.getByText("Your login session has timed out. Please log in again.")).toBeHidden();
+});
+
 test("reset a forgotten password and cancel the account", async ({ page }) => {
   const { email } = await uiLogin(page);
   await page.goto(`${ADMIN}/reset-request`);
+  await expect(page.getByText("m-tool@uu.nl")).toBeVisible();
   await page.getByPlaceholder("Your Email").fill(email);
   await page.getByRole("button", { name: "Request password reset" }).click();
   await expect(page.getByText("A mail has been sent to reset your password.")).toBeVisible();
@@ -71,7 +177,7 @@ test("reset a forgotten password and cancel the account", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Cancel account" }).click();
   await expect(page.getByText("All your data will be deleted and can not be restored!")).toBeVisible();
   await page.getByRole("button", { name: "Cancel account" }).click();
-  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Log in" })).toBeVisible();
 });
 
 test("upload, preview and delete media", async ({ page }) => {
@@ -84,8 +190,6 @@ test("upload, preview and delete media", async ({ page }) => {
   await page.getByLabel("File").setInputFiles(image);
   await page.getByLabel("Name").fill("food icon");
   await page.getByLabel("Note").fill("from the practice task");
-  await expect(page.getByText("Image, detected from the file.")).toBeVisible();
-  await expect(page.getByRole("radio")).toHaveCount(0);
   await upload.click();
   await expect(page.getByText("File successfully uploaded!")).toBeVisible();
   await expect(page.getByRole("table", { name: "Media Overview" })).toBeVisible();
@@ -110,6 +214,29 @@ test("upload, preview and delete media", async ({ page }) => {
   await page.getByRole("button", { name: "Delete food icon" }).click();
   await expect(page.getByText("Successfully deleted file!")).toBeVisible();
   await expect(table.getByRole("row")).toHaveCount(1);
+});
+
+test("the upload form does not ask for the type, and refuses a file of an unsupported type (#355)", async ({ page }) => {
+  await apiAccount(page.request);
+  for (const url of [`${ADMIN}/media/upload`, `${ADMIN}/study/creation`]) {
+    await page.goto(url);
+    if (url.endsWith("creation")) await page.getByRole("button", { name: "Upload media" }).click();
+    const form = url.endsWith("creation") ? page.getByRole("dialog", { name: "New Media" }) : page.locator("body");
+    const upload = form.getByRole("button", { name: "Upload media" });
+    await form.getByLabel("Name").fill("welcome");
+    await form.getByLabel("File").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+    await expect(form.getByRole("alert")).toHaveText(UNSUPPORTED_MEDIA_MESSAGE);
+    await expect(upload).toBeDisabled();
+
+    for (const file of [video, audio, image]) {
+      await form.getByLabel("File").setInputFiles(file);
+      await expect(form.getByText(path.basename(file))).toBeVisible();
+      await expect(form.getByRole("alert")).toHaveCount(0);
+      await expect(form.getByRole("radio")).toHaveCount(0);
+      await expect(form.getByText("Type", { exact: true })).toHaveCount(0);
+      await expect(upload).toBeEnabled();
+    }
+  }
 });
 
 test("after an upload Media overview shows the folder the file went into (#277)", async ({ page }) => {
@@ -226,7 +353,7 @@ test("renaming media leaves the export of a study that uses it unchanged, also f
   // Saving the study again in Study creation keeps the names it was made with.
   await page.goto(`${ADMIN}/study/overview`);
   await page.getByRole("row", { name: /^Renamed media in the export / }).getByRole("link", { name: "Edit study" }).click();
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   expect(model(await participate(2))).toEqual(["fish stock,sea,2", "fish stock,sea,2"]);
 });
@@ -424,6 +551,12 @@ test("in Media and Study overview, a column gets wider or narrower by dragging t
     const dragBorder = async (column: Locator, dx: number) => {
       // A widened table scrolls sideways, which can take the border out of view.
       await column.locator("[data-resize]").scrollIntoViewIfNeeded();
+      // Or underneath the pinned column of buttons (#358).
+      await column.evaluate((th) => {
+        const pinned = th.parentElement!.lastElementChild!;
+        const covered = th.getBoundingClientRect().right - pinned.getBoundingClientRect().left;
+        if (th !== pinned && covered > 0) th.closest("table")!.parentElement!.scrollLeft += covered;
+      });
       const box = (await column.locator("[data-resize]").boundingBox())!;
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
@@ -496,12 +629,71 @@ test("Study overview shows when each study was last saved, and a session of a pa
   expect(await names()).toEqual(["Fish stock", "Wind energy"]);
 
   await page.goto(`${ADMIN}/study/edit/${fish}`);
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   await page.goto(`${ADMIN}/study/overview`);
   await header.click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
   expect(await names()).toEqual(["Wind energy", "Fish stock"]);
+});
+
+test("the action buttons in Media and Study overview stay in view when another column is made wider (#358)", async ({ page }) => {
+  await apiAccount(page.request);
+  await uploadMedia(page.request, "food icon", "image", image);
+  await createStudy(page.request, studySettings({ topic: "Fish stock drivers" }));
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  for (const [url, label, column, buttons, button, title] of [
+    [`${ADMIN}/media/overview`, "Media Overview", "File name", 4, "Rename food icon", "Rename media"],
+    [`${ADMIN}/study/overview`, "Study Overview", "Name", 5, "Get study link", "Study link"],
+  ] as const) {
+    await page.goto(url);
+    const table = page.getByRole("table", { name: label });
+    const box = (await table.getByRole("columnheader", { name: column, exact: true }).locator("[data-resize]").boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 500, y, { steps: 5 });
+    await page.mouse.up();
+
+    // Scrolled to the start, halfway and to the end.
+    for (const part of [0, 0.5, 1]) {
+      const overflow = await table.evaluate((el, part) => {
+        const container = el.parentElement!;
+        const overflow = container.scrollWidth - container.clientWidth;
+        container.scrollLeft = overflow * part;
+        return overflow;
+      }, part);
+      expect(overflow).toBeGreaterThan(300);
+      expect(await buttonsInView(table)).toEqual(Array(buttons).fill(true));
+    }
+    await table.evaluate((el) => (el.parentElement!.scrollLeft = 0));
+    await table.getByRole("button", { name: button }).click();
+    await expect(page.getByRole("dialog", { name: title })).toBeVisible();
+  }
+});
+
+test("the columns of Study overview don't overlap in a narrow window or on a phone (#406)", async ({ page }) => {
+  await apiAccount(page.request);
+  await createStudy(page.request, studySettings({ topic: "Fish stock drivers in the North Sea", description: "Which drivers fishermen see behind the catch" }));
+  await page.goto(`${ADMIN}/study/overview`);
+  const table = page.getByRole("table", { name: "Study Overview" });
+  await expect(table.getByRole("row")).toHaveCount(2);
+
+  for (const width of [1280, 1000, 800, 600, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await table.evaluate((el) => (el.parentElement!.scrollLeft = 0));
+    // Each header shows its name in full, and Name and Description aren't hidden under the action buttons.
+    const headers = await table.getByRole("columnheader").evaluateAll((ths) =>
+      ths.map((th) => {
+        const label = th.querySelector("[data-label]")!.getBoundingClientRect();
+        const box = th.getBoundingClientRect();
+        return { name: th.textContent, fits: label.left >= box.left && label.right <= box.right, inView: th.contains(document.elementFromPoint(label.left + 1, label.top + label.height / 2)) };
+      }),
+    );
+    for (const h of headers) expect(h.fits, `${h.name} at ${width}px`).toBe(true);
+    for (const h of headers.slice(0, 2)) expect(h.inView, `${h.name} at ${width}px`).toBe(true);
+  }
 });
 
 test("a column of buttons made narrow while a Media search finds nothing is wide enough for its buttons again once rows are back (#241)", async ({ page }) => {
@@ -570,7 +762,7 @@ test("duplicate a study with a unique name; names are unique per researcher", as
 
   await page.getByRole("row", { name: /^Wind / }).getByRole("link", { name: "Edit study" }).click();
   await page.getByLabel("Name").fill("Fish stock");
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("You already have a study with this name. Please choose another name.")).toBeVisible();
 
   // Another researcher may use the same name.
@@ -588,13 +780,13 @@ test("a renamed study is saved under its new name, and a failed save says so ins
   await page.getByLabel("Name").fill("Fish stock 2024");
 
   await page.route(`**/api/studies/${id}`, (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 500, json: { message: "Server error" } }) : route.fallback()));
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Server error")).toBeVisible();
   await expect(page.getByText("Study updated successfully.")).toHaveCount(0);
   await expect(page.getByLabel("Name")).toHaveValue("Fish stock 2024");
   await page.unroute(`**/api/studies/${id}`);
 
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   await expect(page.getByRole("row", { name: /^Fish stock 2024 / })).toBeVisible();
   await expect(page.getByRole("row", { name: /^Fish stock / })).toHaveCount(1);
@@ -615,7 +807,6 @@ test("the file chooser offers the supported formats and files over 100 MB are re
   await writeFile(tooLarge, Buffer.alloc(100 * 1024 * 1024 + 1));
   await page.getByLabel("File").setInputFiles(tooLarge);
   await page.getByLabel("Name").fill("too large");
-  await page.getByLabel("Video").check();
   await page.getByRole("button", { name: "Upload media" }).click();
   await expect(page.getByText("Media file is too large. Allowed are 100 Mb.")).toBeVisible();
 });
@@ -626,8 +817,6 @@ test("upload a video and play audio and video in Media Preview", async ({ page }
   await page.goto(`${ADMIN}/media/upload`);
   await page.getByLabel("File").setInputFiles(video);
   await page.getByLabel("Name").fill("bar chart video");
-  // An .mp4 may hold only audio, so the type is asked, with video chosen.
-  await expect(page.getByLabel("Video")).toBeChecked();
   await page.getByRole("button", { name: "Upload media" }).click();
   await expect(page.getByText("File successfully uploaded!")).toBeVisible();
   const sound = await uploadMedia(page.request, "food sound", "audio", audio);
@@ -811,15 +1000,15 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   await uiLogin(page);
   await page.getByRole("link", { name: "Add new study" }).click();
   await expect(page.getByRole("heading", { name: "Study creation" })).toBeVisible();
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Error: Could not create study. Make sure fields are correctly set.")).toBeVisible();
 
   await page.getByLabel("Name").fill("Fish stock");
   await page.getByLabel("Welcome message").fill("Welcome to the study");
   await page.getByLabel("End of study message").fill("Thank you");
   await page.getByLabel("Survey").fill("https://survey.example/?id={USER_ID}");
-  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await expect(page.getByRole("checkbox", { name: "Mapping screen 2", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Bar chart screen" })).not.toBeChecked();
   await expect(page.getByRole("article", { name: "Mapping Screen 2" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Bar chart tutorial video" })).toHaveCount(0);
   await page.getByRole("checkbox", { name: "positive and negative" }).check();
@@ -831,10 +1020,10 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   await customConcepts.check();
 
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
-  await screen1.getByRole("button", { name: "Fixed icon position of Mapping Screen 1" }).click();
-  await expect(screen1.getByRole("menuitem")).toHaveText(["top-left", "top-right", "bottom-left", "bottom-right", "left-center", "right-center", "center"]);
-  await screen1.getByRole("menuitem", { name: "top-left" }).click();
-  const movable = screen1.getByRole("checkbox", { name: "Fixed icon of Mapping Screen 1 movable" });
+  await screen1.getByRole("button", { name: "Fixed icon end position of Mapping Screen 1" }).click();
+  await expect(screen1.getByRole("menuitem")).toHaveText(["top", "center", "bottom"]);
+  await screen1.getByRole("menuitem", { name: "top" }).click();
+  const movable = screen1.getByRole("checkbox", { name: "Fixed icon end of Mapping Screen 1 movable" });
   await expect(movable).not.toBeChecked();
   await movable.check();
   await expect(screen1.getByRole("group")).toHaveCount(15);
@@ -846,7 +1035,7 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   await screen1.getByRole("checkbox", { name: "Use icon 2" }).uncheck();
   await expect(screen1.getByRole("textbox", { name: "Label of icon 1", exact: true })).toHaveAttribute("maxlength", "100");
   await screen1.getByRole("textbox", { name: "Label of icon 1", exact: true }).fill("Catch per year");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
 
   await expect(page.getByText("Study created successfully.")).toBeVisible();
   const row = page.getByRole("row", { name: /Fish stock/ });
@@ -863,13 +1052,13 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: "Mapping screen 2", exact: true })).not.toBeChecked();
   await expect(page.getByRole("checkbox", { name: "weighted arrows" })).not.toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Fixed icon position of Mapping Screen 1" })).toHaveText("top-left");
-  await expect(page.getByRole("checkbox", { name: "Fixed icon of Mapping Screen 1 movable" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Fixed icon end position of Mapping Screen 1" })).toHaveText("top");
+  await expect(page.getByRole("checkbox", { name: "Fixed icon end of Mapping Screen 1 movable" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Use icon 2" })).not.toBeChecked();
   await expect(page.getByRole("textbox", { name: "Label of icon 1", exact: true })).toHaveValue("Catch per year");
   await expect(page.getByRole("textbox", { name: "Label of icon 2", exact: true })).toHaveValue("");
   await page.getByLabel("Description").fill("About fish");
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   await expect(page.getByRole("row", { name: /Fish stock About fish/ })).toBeVisible();
 
@@ -885,13 +1074,38 @@ test("create, edit, share, download and delete a study", async ({ page }) => {
   await expect(page.getByRole("row", { name: /Fish stock/ })).toHaveCount(0);
 });
 
+test("a study is saved without a welcome and end of study message, and a message can be cleared later (#349)", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByRole("button", { name: "Create study" }).last().click();
+  await expect(page.getByText("Error: Could not create study. Make sure fields are correctly set.")).toBeVisible();
+  // Only the name is missing.
+  await expect(page.locator("[data-warning]")).toHaveCount(1);
+  await page.getByLabel("Name").fill("No messages");
+  await page.getByRole("button", { name: "Create study" }).last().click();
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+
+  const edit = page.getByRole("row", { name: /No messages/ }).getByRole("link", { name: "Edit study" });
+  for (const [welcome, thanks] of [["Hi", "Bye"], ["", ""]] as const) {
+    await edit.click();
+    await page.getByLabel("Welcome message").fill(welcome);
+    await page.getByLabel("End of study message").fill(thanks);
+    await page.getByRole("button", { name: "Update study" }).last().click();
+    await expect(page.getByText("Study updated successfully.")).toBeVisible();
+    await page.reload();
+  }
+  await edit.click();
+  await expect(page.getByLabel("Welcome message")).toHaveText("");
+  await expect(page.getByLabel("End of study message")).toHaveText("");
+});
+
 test("several icons of a Mapping screen are deleted at once", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
   await page.getByLabel("Name").fill("Few icons");
   await page.getByLabel("Welcome message").fill("Hi");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).check();
 
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
   const screen2 = page.getByRole("article", { name: "Mapping Screen 2" });
@@ -927,7 +1141,7 @@ test("several icons of a Mapping screen are deleted at once", async ({ page }) =
   await dialog.getByRole("button", { name: "Delete icons" }).click();
   await expect(screen2.getByRole("group")).toHaveCount(1);
 
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
   await page.getByRole("row", { name: /Few icons/ }).getByRole("link", { name: "Edit study" }).click();
   await expect(page.getByRole("heading", { name: "Few icons" })).toBeVisible();
@@ -943,6 +1157,7 @@ test("a bar chart with an increment that does not divide the range is refused, w
   // Name stays empty at first: its warning must not take the scroll away from the bar chart.
   await page.getByLabel("Welcome message").fill("Hi");
   await page.getByLabel("End of study message").fill("Bye");
+  await page.getByRole("checkbox", { name: "Bar chart screen" }).check();
   const bar = page.getByRole("article", { name: "Bar Chart" });
   for (const [label, value] of [
     ["Title", "Catch"],
@@ -957,7 +1172,7 @@ test("a bar chart with an increment that does not divide the range is refused, w
   ]) {
     await bar.getByLabel(label!, { exact: true }).fill(value!);
   }
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   const message = "The X-axis increment must divide the range from X-axis start to X-axis end (2020 to 2030) evenly.";
   await expect(page.getByRole("region", { name: /Notifications/ }).getByText(message)).toBeVisible();
   // Next to the increment field too, not only in the notification (#187).
@@ -967,7 +1182,7 @@ test("a bar chart with an increment that does not divide the range is refused, w
   await expect(page.getByLabel("Name")).not.toBeInViewport();
   // A zero increment and a start after the end mark the fields they are about.
   await bar.getByLabel("X-Axis Increment").fill("0");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   const zero = "Bar chart X-axis increment has to be larger than zero.";
   await expect(page.getByRole("region", { name: /Notifications/ }).getByText(zero)).toBeVisible();
   await expect(bar.getByText(zero)).toBeVisible();
@@ -975,7 +1190,7 @@ test("a bar chart with an increment that does not divide the range is refused, w
   await expect(bar.getByLabel("X-Axis Increment")).toBeInViewport();
   await bar.getByLabel("X-Axis Increment").fill("5");
   await bar.getByLabel("X-Axis End", { exact: true }).fill("2010");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByRole("region", { name: /Notifications/ }).getByText("Bar chart X-axis start has to be smaller than X-axis end.")).toBeVisible();
   await expect(bar.getByLabel("X-Axis Start", { exact: true })).toHaveAttribute("aria-invalid", "true");
   await expect(bar.getByLabel("X-Axis End", { exact: true })).toHaveAttribute("aria-invalid", "true");
@@ -983,8 +1198,43 @@ test("a bar chart with an increment that does not divide the range is refused, w
   await bar.getByLabel("X-Axis End", { exact: true }).fill("2030");
   await expect(bar.getByText(message)).toHaveCount(0);
   await page.getByLabel("Name").fill("Bars");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
+});
+
+test("the save button at the top of Study creation does the same as the one at the bottom, with its messages in view (#370)", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  await expect(page.getByRole("button", { name: "Create study" })).toHaveCount(2);
+  const create = page.getByRole("button", { name: "Create study" }).first();
+  await expect(create).toBeInViewport();
+  await page.getByLabel("Name").fill("Saved at the top");
+  await page.getByLabel("Welcome message").fill("Hi");
+  await page.getByLabel("End of study message").fill("Bye");
+  await page.getByRole("checkbox", { name: "Bar chart screen" }).check();
+  for (const [label, value] of [["Title", "Fish"], ["X-Axis Title", "Year"], ["X-Axis Start", "2020"], ["X-Axis End", "2022"], ["X-Axis Increment", "1"], ["Y-Axis Title", "Number"], ["Y-Axis Start", "0"], ["Y-Axis End", "10"]] as const) {
+    await page.getByLabel(label, { exact: true }).fill(value);
+  }
+  // The one field left is near the end of the page: the page scrolls to it, and the notification stays in view.
+  await create.click();
+  const refused = page.getByText("Error: Could not create study. Make sure fields are correctly set.");
+  await expect(refused).toBeInViewport();
+  await expect(page.locator("[data-warning]")).toHaveCount(1);
+  await expect(page.locator("[data-warning]")).toBeInViewport();
+  await expect(page.getByLabel("Y-Axis Increment")).toBeInViewport();
+  await page.getByLabel("Y-Axis Increment").fill("1");
+  await create.click();
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+
+  await page.getByRole("link", { name: "Edit study" }).click();
+  await expect(page.getByRole("button", { name: "Update study" })).toHaveCount(2);
+  const update = page.getByRole("button", { name: "Update study" }).first();
+  await expect(update).toBeInViewport();
+  await page.getByLabel("Description").fill("Changed at the top");
+  await update.click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  const studies = (await (await page.request.get(`${API}/api/studies`)).json()) as { settings: { topic: string; description: string } }[];
+  expect(studies.map((s) => s.settings)).toEqual([expect.objectContaining({ topic: "Saved at the top", description: "Changed at the top" })]);
 });
 
 test("a practice warning text replaces the fail audio and is required", async ({ page }) => {
@@ -993,15 +1243,14 @@ test("a practice warning text replaces the fail audio and is required", async ({
   await page.getByLabel("Name").fill("Warning");
   await page.getByLabel("Welcome message").fill("Hi");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
   await expect(page.getByRole("button", { name: "Practice fail audio" })).toBeVisible();
   await page.getByRole("button", { name: "Practice wrong answer" }).click();
   await page.getByRole("menuitem", { name: "Show warning text" }).click();
   await expect(page.getByRole("button", { name: "Practice fail audio" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Error: Could not create study. Make sure fields are correctly set.")).toBeVisible();
   await page.getByLabel("Practice warning text").fill("Try again");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as { settings: { practice: { failFeedback: string; failText: string } } }[];
@@ -1032,8 +1281,7 @@ test("the consent text is formatted in the editor and shown so to participants",
   await page.getByLabel("Link to external consent page").fill("www.example.org/consent");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
   // The message shows before the app navigates to the overview; going elsewhere first interrupts that navigation in WebKit.
   await expect(page).toHaveURL(`${ADMIN}/study/overview`);
@@ -1061,19 +1309,19 @@ test("a task reminder opens on its Mapping screen and can be reopened", async ({
   await page.getByLabel("Name").fill("Reminder");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).check();
   await page.getByRole("checkbox", { name: "Skip it" }).check();
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
   const bold = screen1.getByRole("toolbar").getByRole("button", { name: "Bold" });
   // Since #243 the button is an icon, without a text of its own.
-  await expect(screen1.getByText("Task reminder button")).toHaveCount(0);
-  await screen1.getByRole("textbox", { name: "Task reminder", exact: true }).click();
+  await expect(screen1.getByText("Task reminder button", { exact: true })).toHaveCount(0);
+  await screen1.getByRole("textbox", { name: "Written task instruction", exact: true }).click();
   await bold.click();
   await page.keyboard.type("Connect");
   await bold.click();
   const rest = " every icon to the Y icon. This text is longer than the 150 characters of the info pop-up, so participants can reread the whole assignment here.";
   await page.keyboard.type(rest);
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
   // Going to the study link before the app has navigated to the overview interrupts that navigation in Firefox and WebKit.
   await expect(page).toHaveURL(`${ADMIN}/study/overview`);
@@ -1087,13 +1335,13 @@ test("a task reminder opens on its Mapping screen and can be reopened", async ({
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.locator('[data-screen="mapping1"][data-ready="true"]')).toBeVisible();
-  const popup = page.getByRole("dialog", { name: "Task reminder" });
+  const popup = page.getByRole("dialog", { name: "Written task instruction" });
   await expect(popup).toBeVisible();
   await expect(popup.locator("strong")).toHaveText("Connect");
   await expect(popup).toContainText(rest.trim());
   await popup.getByRole("button", { name: "Close" }).click();
   await expect(popup).toBeHidden();
-  await page.getByRole("button", { name: "Task reminder" }).click();
+  await page.getByRole("button", { name: "View written instructions" }).click();
   await expect(popup).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(popup).toBeHidden();
@@ -1103,7 +1351,7 @@ test("a task reminder opens on its Mapping screen and can be reopened", async ({
   await expect(page.locator('[data-screen="video"]')).toBeVisible();
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.locator('[data-screen="mapping2"]')).toBeVisible();
-  await expect(page.getByRole("button", { name: "Task reminder" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View written instructions" })).toHaveCount(0);
   await expect(popup).toHaveCount(0);
 });
 
@@ -1113,10 +1361,11 @@ test("the researcher chooses a video, text or nothing per instruction step and p
   await page.getByLabel("Name").fill("Instructions");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).check();
   const audioPreset = page.getByRole("checkbox", { name: "Play instruction audio automatically" });
-  await expect(audioPreset).not.toBeChecked();
-  await audioPreset.check();
+  // On in a new study (#354).
+  await expect(audioPreset).toBeChecked();
+  await audioPreset.uncheck();
 
   const practice = page.getByRole("button", { name: "Instruction before the practice task" });
   await expect(practice).toHaveText("Video");
@@ -1127,27 +1376,40 @@ test("the researcher chooses a video, text or nothing per instruction step and p
   await page.getByRole("menu", { name: "Instruction before Mapping screen 1" }).getByRole("menuitem", { name: "Text" }).click();
   await expect(page.getByRole("button", { name: "Icon explanation video", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Second icon explanation video" })).toBeVisible();
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Error: Could not create study. Make sure fields are correctly set.")).toBeVisible();
   // The page scrolls to the field that needs the text, instead of to the top.
   await expect(page.getByRole("textbox", { name: "Instruction before Mapping screen 1 text" })).toBeInViewport();
   await expect(page.getByLabel("Name")).not.toBeInViewport();
   await page.getByRole("textbox", { name: "Instruction before Mapping screen 1 text" }).fill("Connect the icons");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
   await expect(page).toHaveURL(`${ADMIN}/study/overview`);
 
   type Settings = { id: string; settings: { instructionAudio?: boolean; introduction: { instruction?: string }; mapping1: { instruction?: string; instructionText?: string }; mapping2: { instruction?: string } } };
   const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
-  expect(study!.settings.instructionAudio).toBe(true);
+  expect(study!.settings.instructionAudio).toBe(false);
   expect(study!.settings.introduction.instruction).toBe("none");
   expect(study!.settings.mapping1).toMatchObject({ instruction: "text", instructionText: "<p>Connect the icons</p>" });
   expect(study!.settings.mapping2.instruction ?? "video").toBe("video");
 
   await page.goto(`${ADMIN}/study/edit/${study!.id}`);
-  await expect(page.getByRole("checkbox", { name: "Play instruction audio automatically" })).toBeChecked();
+  await expect(audioPreset).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Instruction before the practice task" })).toHaveText("None");
   await expect(page.getByRole("textbox", { name: "Instruction before Mapping screen 1 text" })).toHaveText("Connect the icons");
+});
+
+test("a study saved before the instruction audio setting keeps it off after it is opened and saved (#354)", async ({ page }) => {
+  await apiAccount(page.request);
+  const before = studySettings({ topic: "Saved before" });
+  delete before.instructionAudio;
+  const id = await createStudy(page.request, before);
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  await expect(page.getByRole("checkbox", { name: "Play instruction audio automatically" })).not.toBeChecked();
+  await page.getByRole("button", { name: "Update study" }).last().click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  const saved = (await (await page.request.get(`${API}/api/studies/${id}`)).json()) as { settings: { instructionAudio?: boolean } };
+  expect(saved.settings.instructionAudio ?? false).toBe(false);
 });
 
 test("a video and audio chosen for Mapping screen 2 stay selected after saving and are what the participant gets (#31)", async ({ page }) => {
@@ -1164,7 +1426,7 @@ test("a video and audio chosen for Mapping screen 2 stay selected after saving a
     await page.getByRole("menu", { name: slot }).getByRole("menuitem", { name }).click();
     await expect(page.getByRole("button", { name: slot, exact: true })).toHaveText(name);
   }
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   await page.goto(`${ADMIN}/study/edit/${id}`);
   await expect(page.getByRole("button", { name: "Second icon explanation video", exact: true })).toHaveText(ownVideo.name);
@@ -1187,6 +1449,31 @@ test("a video and audio chosen for Mapping screen 2 stay selected after saving a
   await expectPlayed(page, ownAudio.link);
 });
 
+test("the researcher chooses audio for the consent page, which is None by default, and can take it away again (#366)", async ({ page }) => {
+  await apiAccount(page.request);
+  const own = await uploadMedia(page.request, "consent sound", "audio", audio);
+  const id = await createStudy(page.request, studySettings({ topic: "Consent audio study", consentText: "<p>Do you agree?</p>" }));
+  const saved = async () => ((await (await page.request.get(`${API}/api/studies/${id}`)).json()) as { settings: StudySettings }).settings;
+  const picker = page.getByRole("button", { name: "Consent audio", exact: true });
+  const choose = async (name: string) => {
+    await page.goto(`${ADMIN}/study/edit/${id}`);
+    await picker.click();
+    await page.getByRole("menu", { name: "Consent audio" }).getByRole("menuitem", { name }).click();
+    await expect(picker).toHaveText(name);
+    await page.getByRole("button", { name: "Update study" }).last().click();
+    await expect(page.getByText("Study updated successfully.")).toBeVisible();
+    await page.goto(`${ADMIN}/study/edit/${id}`);
+    await expect(picker).toHaveText(name);
+  };
+
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  await expect(picker).toHaveText("None");
+  await choose(own.name);
+  expect((await saved()).consentAudio).toEqual({ link: own.link });
+  await choose("None");
+  expect((await saved()).consentAudio).toBeUndefined();
+});
+
 test("Study creation has a box per section in the order the participant meets them, each step's media in its own box, and an existing study keeps its values (#274)", async ({ page }) => {
   await apiAccount(page.request);
   const ownAudio = await uploadMedia(page.request, "sections audio", "audio", audio);
@@ -1197,14 +1484,14 @@ test("Study creation has a box per section in the order the participant meets th
   const before = await saved();
 
   await page.goto(`${ADMIN}/study/edit/${id}`);
-  const sections = ["Study details", "Start of the study", "Map settings", "Practice task", "Mapping Screen 1", "Mapping Screen 2", "Bar Chart", "End of the study"];
+  const sections = ["Study details", "Start of the study", "Mapping screen settings", "Practice task", "Mapping Screen 1", "Mapping Screen 2", "Bar Chart", "End of the study"];
   await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Sections study", ...sections]);
   await expect(page.getByRole("article")).toHaveCount(sections.length);
   for (const [i, name] of sections.entries()) await expect(page.getByRole("article").nth(i)).toHaveAccessibleName(name);
   await expect(page.getByText("Videos And Audio")).toHaveCount(0);
 
   const section = (name: string) => page.getByRole("article", { name, exact: true });
-  await expect(section("Map settings").getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
+  await expect(section("Mapping screen settings").getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
   await expect(section("Start of the study").getByRole("button", { name: "Welcome audio", exact: true })).toBeVisible();
   for (const slot of ["Instruction before the practice task", "Introduction video mental model practice task", "Practice audio", "Practice fail audio"]) {
     await expect(section("Practice task").getByRole("button", { name: slot, exact: true })).toBeVisible();
@@ -1219,11 +1506,11 @@ test("Study creation has a box per section in the order the participant meets th
   await expect(section("End of the study").getByRole("button", { name: "Thank you audio", exact: true })).toBeVisible();
   await expect(section("End of the study").getByLabel("Survey")).toBeVisible();
 
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   expect(await saved()).toEqual(before);
   await page.goto(`${ADMIN}/study/edit/${id}`);
-  await expect(section("Map settings").getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
+  await expect(section("Mapping screen settings").getByRole("checkbox", { name: "Allow participants to create custom concepts" })).toBeChecked();
   await expect(section("Mapping Screen 1").getByRole("button", { name: "Mapping screen 1 audio", exact: true })).toHaveText(ownAudio.name);
 });
 
@@ -1234,10 +1521,11 @@ test("skipping the practice task hides all of its settings and keeps their value
   await page.getByRole("menu", { name: "Instruction before the practice task" }).getByRole("menuitem", { name: "Text" }).click();
   await page.getByRole("textbox", { name: "Instruction before the practice task text" }).click();
   await page.keyboard.type("Try it out");
-  await page.getByLabel("Practice help text").fill("Ask for help");
+  const instruction = page.getByRole("article", { name: "Practice task" }).getByLabel("Written task instruction");
+  await instruction.fill("Ask for help");
   const settings = [
     page.getByRole("button", { name: "Practice wrong answer" }),
-    page.getByLabel("Practice help text"),
+    instruction,
     page.getByRole("button", { name: "Practice task", exact: true }),
     page.getByRole("button", { name: "Instruction before the practice task" }),
     page.getByRole("textbox", { name: "Instruction before the practice task text" }),
@@ -1252,7 +1540,7 @@ test("skipping the practice task hides all of its settings and keeps their value
   await page.getByRole("checkbox", { name: "Skip it" }).uncheck();
   for (const setting of settings) await expect(setting).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Instruction before the practice task text" })).toHaveText("Try it out");
-  await expect(page.getByLabel("Practice help text")).toHaveValue("Ask for help");
+  await expect(instruction).toHaveValue("Ask for help");
 });
 
 test("a FAQ on a Mapping screen opens collapsed and shows an answer per question", async ({ page }) => {
@@ -1261,13 +1549,13 @@ test("a FAQ on a Mapping screen opens collapsed and shows an answer per question
   await page.getByLabel("Name").fill("FAQ");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).check();
   await page.getByRole("checkbox", { name: "Skip it" }).check();
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
   await screen1.getByRole("button", { name: "Add FAQ" }).click();
   await screen1.getByRole("button", { name: "Add FAQ" }).click();
   // An empty question is refused.
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Every FAQ of Mapping Screen 1 needs a question and an answer.")).toBeVisible();
 
   const item = (n: number) => screen1.getByRole("group", { name: `FAQ ${n} of Mapping Screen 1` });
@@ -1282,7 +1570,7 @@ test("a FAQ on a Mapping screen opens collapsed and shows an answer per question
   await expect(item(1).getByLabel("Question 1")).toHaveValue("How do I draw an arrow?");
   await expect(item(1).getByRole("textbox", { name: "Answer 1" })).toHaveText("Click an arrow");
   await expect(item(2).getByRole("textbox", { name: "Answer 2" })).toHaveText("Use the bin.");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   type Faqs = { id: string; link: string; settings: { mapping1: { faq?: { question: string; answer: string }[] } } };
@@ -1300,7 +1588,7 @@ test("a FAQ on a Mapping screen opens collapsed and shows an answer per question
   await item(2).getByLabel("Question 2").fill("How do I draw an arrow?");
   await item(2).getByRole("textbox", { name: "Answer 2" }).click();
   await page.keyboard.type("Click an arrow, then two icons.");
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
 
   await page.goto(study!.link);
@@ -1329,48 +1617,78 @@ test("a FAQ on a Mapping screen opens collapsed and shows an answer per question
   await expect(page.getByRole("button", { name: "FAQ", exact: true })).toHaveCount(0);
 });
 
-test("the researcher sets a start icon, the direction check and its messages", async ({ page }) => {
+test("Study creation has its help texts one size larger and its labels without question marks (#404)", async ({ page }) => {
+  await uiLogin(page);
+  await page.goto(`${ADMIN}/study/creation`);
+  const help = page.getByText("Select to shuffle the icon order for each participant.");
+  expect(await help.evaluate((el) => getComputedStyle(el).fontSize)).toBe("14px");
+  await expect(page.getByText("Use", { exact: true })).toBeVisible();
+  await expect(page.locator("label").filter({ hasText: /\?$/ })).toHaveCount(0);
+});
+
+test("the researcher sets a fixed icon start and center, the direction check and its messages (#365)", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
   await page.getByLabel("Name").fill("Directions");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
-  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
-  await expect(page.getByText(/^Optional\. Only used on Mapping screens with "Arrow direction\?" on\./)).toHaveCount(2);
-  await expect(page.getByLabel("Wrong direction message")).toHaveValue(DEFAULT_DIRECTION_ERROR_MESSAGE);
+  await expect(page.getByText(/^Optional\. Only used on Mapping screens where 'Arrow direction' is selected\./)).toHaveCount(2);
+  // Both messages start empty, so their default texts show in grey like the hover labels (#404).
+  await expect(page.getByLabel("Wrong direction message")).toHaveValue("");
+  await expect(page.getByLabel("Wrong direction message")).toHaveAttribute("placeholder", DEFAULT_DIRECTION_ERROR_MESSAGE);
+  await expect(page.getByLabel("Missing path message")).toHaveValue("");
   await page.getByLabel("Wrong direction message").fill("Follow the arrows to the outcome.");
   await page.getByLabel("Missing path message").fill("");
 
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
-  await expect(screen1.getByRole("button", { name: "Start icon position of Mapping Screen 1" })).toHaveCount(0);
-  await screen1.getByRole("button", { name: "Start icon of Mapping Screen 1" }).click();
-  await page.getByRole("menu", { name: "Start icon of Mapping Screen 1" }).getByRole("menuitem", { name: "X" }).click();
+  // The fields follow the screen from left to right, and position and movable only show for a fixed icon that is set.
+  await expect(screen1.getByText(/^Fixed icon (start|center|end)$/)).toHaveText(["Fixed icon start", "Fixed icon center", "Fixed icon end"]);
+  await expect(screen1.getByRole("button", { name: "Fixed icon start position of Mapping Screen 1" })).toHaveCount(0);
+  await expect(screen1.getByRole("button", { name: "Fixed icon center position of Mapping Screen 1" })).toHaveCount(0);
+  await screen1.getByRole("button", { name: "Fixed icon start of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon start of Mapping Screen 1" }).getByRole("menuitem", { name: "X" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await screen1.getByRole("button", { name: "Start icon position of Mapping Screen 1" }).click();
-  await page.getByRole("menu", { name: "Start icon position of Mapping Screen 1" }).getByRole("menuitem", { name: "right-center" }).click();
+  await expect(screen1.getByRole("button", { name: "Fixed icon start position of Mapping Screen 1" })).toHaveText("center");
+  await screen1.getByRole("button", { name: "Fixed icon start position of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon start position of Mapping Screen 1" }).getByRole("menuitem", { name: "top" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await screen1.getByRole("checkbox", { name: "Fixed icon start of Mapping Screen 1 movable" }).check();
+  // The center icon with the image of the end icon would share its name in the results.
+  await screen1.getByRole("button", { name: "Fixed icon center of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon center of Mapping Screen 1" }).getByRole("menuitem", { name: "Y" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await screen1.getByRole("checkbox", { name: "Check the direction of arrows on Mapping Screen 1" }).check();
-  await page.getByRole("button", { name: "Create study" }).click();
-  await expect(page.getByText("The start icon and the fixed icon can't have the same position.").first()).toBeVisible();
+  await saveStudy(page, "Create study");
+  await expect(page.getByText("Two fixed icons can't have the same image.").first()).toBeVisible();
 
-  await screen1.getByRole("button", { name: "Start icon position of Mapping Screen 1" }).click();
-  await page.getByRole("menu", { name: "Start icon position of Mapping Screen 1" }).getByRole("menuitem", { name: "top-left" }).click();
+  await screen1.getByRole("button", { name: "Fixed icon end of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon end of Mapping Screen 1" }).getByRole("menuitem", { name: "None" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await screen1.getByRole("checkbox", { name: "Start icon of Mapping Screen 1 movable" }).check();
-  await page.getByRole("button", { name: "Create study" }).click();
+  await expect(screen1.getByRole("button", { name: "Fixed icon end position of Mapping Screen 1" })).toHaveCount(0);
+  await screen1.getByRole("button", { name: "Fixed icon center position of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon center position of Mapping Screen 1" }).getByRole("menuitem", { name: "bottom" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
   await expect(page).toHaveURL(`${ADMIN}/study/overview`);
 
-  type Settings = { id: string; settings: { directionErrorMessage?: string; pathErrorMessage?: string; mapping1: { startIcon?: unknown; directionCheck?: boolean } } };
+  type Settings = { id: string; settings: { directionErrorMessage?: string; pathErrorMessage?: string; mapping1: { startIcon?: unknown; centerIcon?: unknown; directionCheck?: boolean } } };
   const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
   expect(study!.settings.directionErrorMessage).toBe("Follow the arrows to the outcome.");
   expect(study!.settings.pathErrorMessage).toBe("");
-  expect(study!.settings.mapping1).toMatchObject({ startIcon: { image: { link: DEFAULT_MEDIA.startIconImage }, position: "top-left", movable: true }, directionCheck: true });
+  expect(study!.settings.mapping1).toMatchObject({
+    startIcon: { image: { link: DEFAULT_MEDIA.startIconImage }, position: "top-left", movable: true },
+    centerIcon: { image: { link: DEFAULT_MEDIA.fixedIconImage }, position: "bottom-center", movable: false },
+    fixedIcon: { image: { link: "" } },
+    directionCheck: true,
+  });
 
   await page.goto(`${ADMIN}/study/edit/${study!.id}`);
-  await expect(page.getByRole("button", { name: "Start icon of Mapping Screen 1" })).toHaveText("X");
-  await expect(page.getByRole("button", { name: "Start icon position of Mapping Screen 1" })).toHaveText("top-left");
+  await expect(page.getByRole("button", { name: "Fixed icon start of Mapping Screen 1" })).toHaveText("X");
+  await expect(page.getByRole("button", { name: "Fixed icon start position of Mapping Screen 1" })).toHaveText("top");
+  await expect(page.getByRole("button", { name: "Fixed icon center of Mapping Screen 1" })).toHaveText("Y");
+  await expect(page.getByRole("button", { name: "Fixed icon center position of Mapping Screen 1" })).toHaveText("bottom");
+  await expect(page.getByRole("button", { name: "Fixed icon end of Mapping Screen 1" })).toHaveText("None");
   await expect(page.getByRole("checkbox", { name: "Check the direction of arrows on Mapping Screen 1" })).toBeChecked();
   await expect(page.getByLabel("Missing path message")).toHaveAttribute("placeholder", DEFAULT_PATH_ERROR_MESSAGE);
 });
@@ -1381,23 +1699,23 @@ test("the researcher sets the hover labels of the right panel, and an empty fiel
   await page.getByLabel("Name").fill("Hover labels");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
   const field = (name: string) => page.getByLabel(name, { exact: true });
+  // Every kind of arrow, as the fields follow the arrow settings (#350): the default Practice task has the neutral strengths.
+  await page.getByRole("checkbox", { name: "positive and negative" }).check();
+  await page.getByRole("checkbox", { name: "double-headed" }).check();
   for (const [name, text] of [
-    ["Replay icon", "Replay"],
-    ["Task reminder icon", "Task reminder"],
-    ["Question icon", "Question"],
+    ["Replay icon", "Replay audio instructions"],
+    ["Written task instruction icon", "View written instructions"],
+    ["Question icon", "Play audio for an icon"],
+    ["FAQ icon", "FAQ"],
     ["Sound icon", "Sound on/off"],
     ["Bin icon", "Delete"],
-    ["Neutral arrow", "Arrow"],
     ["Neutral arrow, strength 3", "Strong influence"],
     ["Neutral arrow, strength 2", "Medium influence"],
     ["Neutral arrow, strength 1", "Weak influence"],
-    ["Positive arrow", "Positive arrow"],
     ["Positive arrow, strength 3", "Positive arrow, strength 3"],
     ["Positive arrow, strength 2", "Positive arrow, strength 2"],
     ["Positive arrow, strength 1", "Positive arrow, strength 1"],
-    ["Negative arrow", "Negative arrow"],
     ["Negative arrow, strength 3", "Negative arrow, strength 3"],
     ["Negative arrow, strength 2", "Negative arrow, strength 2"],
     ["Negative arrow, strength 1", "Negative arrow, strength 1"],
@@ -1411,7 +1729,7 @@ test("the researcher sets the hover labels of the right panel, and an empty fiel
   await field("Negative arrow, strength 2").fill("Negativer Pfeil, Stärke 2");
   await field("Bin icon").fill("Weg");
   await field("Bin icon").fill("");
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   type Settings = { id: string; settings: { buttonLabels?: Record<string, string> } };
@@ -1425,30 +1743,97 @@ test("the researcher sets the hover labels of the right panel, and an empty fiel
   await expect(field("Bin icon")).toHaveAttribute("placeholder", "Delete");
 });
 
+test("the hover label fields are those of the arrows participants can get, and a typed label is kept (#350, #362); the positive and negative arrows are mirrored, with their sign (#363)", async ({ page }) => {
+  await apiAccount(page.request);
+  const arrows = { positiveArrows: true, negativeArrows: true, doubleHeadedArrows: false, weightedArrows: false };
+  const task = {
+    icons: [{ name: "A", image: { link: "/participant/images/A.png" } }],
+    fixedIcon: { name: "Y", image: { link: "/participant/images/Y.png" } },
+    positions: { A: { x: 0.2, y: 0.6 }, Y: { x: 0.8, y: 0.75 } },
+    solution: [["A", "Y", 1]],
+  };
+  for (const data of [{ name: "Own arrows", task: { ...task, arrows } }, { name: "Arrows of the study", task }]) {
+    expect((await page.request.post(`${API}/api/practice-tasks`, { data })).ok()).toBe(true);
+  }
+  const id = await createStudy(page.request, studySettings({ negativeArrows: false, doubleHeadedArrows: false, weightedArrows: true }));
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+
+  const settings = page.getByRole("article", { name: "Mapping screen settings" });
+  const arrowFields = settings.getByRole("textbox", { name: /arrow(, strength \d)?$/ });
+  const shows = async (names: string[]) => {
+    await expect(arrowFields).toHaveCount(names.length);
+    for (const [i, name] of names.entries()) await expect(arrowFields.nth(i)).toHaveAccessibleName(name);
+  };
+  const strengths = (kind: string) => [3, 2, 1].map((n) => `${kind} arrow, strength ${n}`);
+  // Row by row, the positive arrow and the negative arrow of the same strength (#363).
+  const signedStrengths = strengths("Positive").flatMap((name, i) => [name, strengths("Negative")[i]!]);
+  const box = (name: string) => page.getByRole("checkbox", { name, exact: true });
+  const choosePractice = async (from: string, to: string) => {
+    await page.getByRole("button", { name: "Practice task", exact: true }).filter({ hasText: from }).click();
+    await page.getByRole("menuitem", { name: to, exact: true }).click();
+  };
+
+  await shows(strengths("Neutral"));
+  await expect(settings.getByText("Positive and negative arrows")).toHaveCount(0);
+
+  await box("double-headed").check();
+  await shows([...strengths("Neutral"), "Double-headed arrow"]);
+  await expect(settings.getByText("Double-headed arrow", { exact: true })).toHaveCount(1);
+  await settings.getByLabel("Double-headed arrow").fill("Doppelpfeil");
+  await box("double-headed").uncheck();
+
+  // The default Practice task keeps its strengths when the study has none.
+  await box("weighted arrows").uncheck();
+  await shows(["Neutral arrow", ...strengths("Neutral")]);
+  await choosePractice("Default", "Own arrows");
+  await shows(["Neutral arrow", "Positive arrow", "Negative arrow"]);
+  await choosePractice("Own arrows", "Arrows of the study");
+  await shows(["Neutral arrow"]);
+  await choosePractice("Arrows of the study", "Default");
+  await box("Skip it").check();
+  await shows(["Neutral arrow"]);
+  await box("weighted arrows").check();
+  await box("positive and negative").check();
+  await shows(signedStrengths);
+
+  await page.getByRole("button", { name: "Update study" }).last().click();
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  await shows(signedStrengths);
+  for (const [n, sign] of [[3, "+++"], [2, "++"], [1, "+"]] as const) {
+    const positive = (await settings.getByLabel(`Positive arrow, strength ${n}`, { exact: true }).boundingBox())!;
+    const negative = (await settings.getByLabel(`Negative arrow, strength ${n}`, { exact: true }).boundingBox())!;
+    expect(negative.y).toBe(positive.y);
+    expect(negative.x).toBeGreaterThan(positive.x);
+    await expect(settings.getByText(`Positive arrow, strength ${n} (${sign})`)).toBeVisible();
+    await expect(settings.getByText(`Negative arrow, strength ${n} (${sign.replaceAll("+", "-")})`)).toBeVisible();
+  }
+  await box("double-headed").check();
+  await expect(settings.getByLabel("Double-headed arrow")).toHaveValue("Doppelpfeil");
+});
+
 test("the researcher can't use the fixed icon's image as an icon of the same Mapping screen (#272)", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
   await page.getByLabel("Name").fill("Twice");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
-  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
   const message = 'Mapping Screen 1 has more than one icon named "Y". Please choose a different image for each icon.';
-  await expect(screen1.getByRole("button", { name: "Fixed icon of Mapping Screen 1" })).toHaveText("Y");
+  await expect(screen1.getByRole("button", { name: "Fixed icon end of Mapping Screen 1" })).toHaveText("Y");
   await expect(screen1.getByRole("group", { name: /^Icon \d+ of Mapping Screen 1$/ })).toHaveCount(15);
 
   await screen1.getByRole("button", { name: "Image of icon 1", exact: true }).click();
   await page.getByRole("menu", { name: "Image of icon 1" }).getByRole("menuitem", { name: "Default" }).click();
   await page.getByRole("menuitem", { name: "Y", exact: true }).click();
   await expect(screen1.getByRole("button", { name: "Image of icon 1", exact: true })).toHaveText(/^Y$/);
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText(message)).toHaveCount(2);
   await expect(page).toHaveURL(`${ADMIN}/study/creation`);
 
   // Left unticked, the icon isn't shown to participants, so it may keep the image.
   await screen1.getByRole("checkbox", { name: "Use icon 1", exact: true }).uncheck();
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   // A study saved before with the image twice still opens; saving it is refused until one of them changes.
@@ -1459,12 +1844,12 @@ test("the researcher can't use the fixed icon's image as an icon of the same Map
   await page.goto(`${ADMIN}/study/edit/${study!.id}`);
   await expect(screen1.getByRole("checkbox", { name: "Use icon 1", exact: true })).toBeChecked();
   await expect(screen1.getByText(message)).toBeVisible();
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText(message)).toHaveCount(2);
-  await screen1.getByRole("button", { name: "Fixed icon of Mapping Screen 1" }).click();
-  await page.getByRole("menu", { name: "Fixed icon of Mapping Screen 1" }).getByRole("menuitem", { name: "None" }).click();
+  await screen1.getByRole("button", { name: "Fixed icon end of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon end of Mapping Screen 1" }).getByRole("menuitem", { name: "None" }).click();
   await expect(screen1.getByText(message)).toHaveCount(0);
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
 });
 
@@ -1475,8 +1860,6 @@ test("Add icon adds an icon with a name not yet on the Mapping screen, and a stu
   await page.getByLabel("Name").fill("Unique icons");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
-  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).uncheck();
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
   const image = (i: number) => screen1.getByRole("button", { name: `Image of icon ${i}`, exact: true });
   await expect(screen1.getByRole("group", { name: /^Icon \d+ of Mapping Screen 1$/ })).toHaveCount(15);
@@ -1488,12 +1871,12 @@ test("Add icon adds an icon with a name not yet on the Mapping screen, and a stu
   // A to O are on the screen and Y is the fixed icon, so the next one has no image until the researcher picks one.
   await screen1.getByRole("button", { name: "Add icon" }).click();
   await expect(image(16)).toHaveText(/^None$/);
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Icon 16 of Mapping Screen 1 has no image. Please choose an image or delete the icon.")).toBeVisible();
 
   // An uploaded fixed icon named "C" clashes with icon C by name, and its name can't be picked for another icon.
-  await screen1.getByRole("button", { name: "Fixed icon of Mapping Screen 1" }).click();
-  await page.getByRole("menu", { name: "Fixed icon of Mapping Screen 1" }).getByRole("menuitem", { name: "C", exact: true }).click();
+  await screen1.getByRole("button", { name: "Fixed icon end of Mapping Screen 1" }).click();
+  await page.getByRole("menu", { name: "Fixed icon end of Mapping Screen 1" }).getByRole("menuitem", { name: "C", exact: true }).click();
   const clash = 'Mapping Screen 1 has more than one icon named "C". Please choose a different image for each icon.';
   await expect(screen1.getByText(clash)).toBeVisible();
   await screen1.getByRole("button", { name: "Delete icon 15", exact: true }).click();
@@ -1509,7 +1892,7 @@ test("Add icon adds an icon with a name not yet on the Mapping screen, and a stu
   // Y is free now that the fixed icon is another one.
   await pick("Y");
   await expect(image(15)).toHaveText(/^Y$/);
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   type Settings = { id: string; settings: { mapping1: { icons: { name: string }[] } } };
@@ -1523,13 +1906,13 @@ test("Add icon adds an icon with a name not yet on the Mapping screen, and a stu
   await page.route(`**/api/studies/${study!.id}`, (route) => (route.request().method() === "GET" ? route.fulfill({ json: study }) : route.fallback()));
   await page.goto(`${ADMIN}/study/edit/${study!.id}`);
   await expect(image(16)).toHaveText(/^A$/);
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText('Mapping Screen 1 has more than one icon named "A". Please choose a different image for each icon.')).toBeVisible();
   await screen1.getByRole("button", { name: "Delete icon 2", exact: true }).click();
   await image(15).click();
   await page.getByRole("menu", { name: "Image of icon 15" }).getByRole("menuitem", { name: "Default" }).click();
   await page.getByRole("menuitem", { name: "B", exact: true }).click();
-  await page.getByRole("button", { name: "Update study" }).click();
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   const [updated] = (await (await page.request.get(`${API}/api/studies`)).json()) as Settings[];
   expect(updated!.settings.mapping1.icons.map((i) => i.name).slice(-2)).toEqual(["Y", "B"]);
@@ -1541,10 +1924,10 @@ test("the researcher sets randomized icons per Mapping screen", async ({ page })
   await page.getByLabel("Name").fill("Shuffled");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).check();
   await expect(page.getByRole("checkbox", { name: "Randomize icons of Mapping Screen 1" })).not.toBeChecked();
   await page.getByRole("checkbox", { name: "Randomize icons of Mapping Screen 1" }).check();
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   type Settings = { id: string; settings: { mapping1: { randomizedIcons?: boolean }; mapping2: { randomizedIcons?: boolean } } };
@@ -1557,12 +1940,20 @@ test("the researcher sets randomized icons per Mapping screen", async ({ page })
   await expect(page.getByRole("checkbox", { name: "Randomize icons of Mapping Screen 2" })).not.toBeChecked();
 });
 
-test("the fixed icon setting of each Mapping screen has an explanation text (#273)", async ({ page }) => {
+test("the fixed icon settings of each Mapping screen have an explanation text (#273, #365)", async ({ page }) => {
   await uiLogin(page);
   await page.goto(`${ADMIN}/study/creation`);
+  await page.getByRole("checkbox", { name: "Mapping screen 2", exact: true }).check();
+  const texts = {
+    end: "Optional. An icon at the right that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. With a fixed icon start, it is the end point of the model.",
+    center: "Optional. An icon in the middle that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. It is neither the start nor the end point of the model.",
+    start: "Optional. An icon at the left that is already on the canvas when the mental model mapping task starts, as the start point of the model. Participants connect their model to it and cannot remove it. With a fixed icon end, participants see both marked as Start and End.",
+  };
   for (const n of [1, 2]) {
-    const field = page.getByRole("button", { name: `Fixed icon of Mapping Screen ${n}`, exact: true }).locator("..");
-    await expect(field.getByText("Optional. An icon that is already on the canvas when the mental model mapping task starts. Participants connect their model to it and cannot remove it. With a start icon, it is the end point of the model.", { exact: true })).toBeVisible();
+    for (const [slot, text] of Object.entries(texts)) {
+      const field = page.getByRole("button", { name: `Fixed icon ${slot} of Mapping Screen ${n}`, exact: true }).locator("..");
+      await expect(field.getByText(text, { exact: true })).toBeVisible();
+    }
   }
 });
 
@@ -1576,7 +1967,7 @@ test("the researcher turns zooming with the mouse wheel off and on again, and th
   for (const on of [false, true]) {
     await expect(wheelZoom).toBeChecked({ checked: !on });
     await wheelZoom.setChecked(on);
-    await page.getByRole("button", { name: "Update study" }).click();
+    await saveStudy(page, "Update study");
     await expect(page.getByText("Study updated successfully.")).toBeVisible();
     await expect(page).toHaveURL(`${ADMIN}/study/overview`);
     expect(await saved()).toBe(on);
@@ -1591,11 +1982,10 @@ test("the researcher chooses whether participants place icons by dragging or by 
   await page.getByLabel("Name").fill("Placing icons");
   await page.getByLabel("Welcome message").fill("Hi");
   await page.getByLabel("End of study message").fill("Bye");
-  await page.getByRole("checkbox", { name: "Bar chart screen" }).uncheck();
   const placing = page.getByRole("button", { name: "Placing icons" });
   await expect(placing).toHaveText("Drag and drop");
   await expect(page.getByText(/drag arrows/i)).toHaveCount(0);
-  await page.getByRole("button", { name: "Create study" }).click();
+  await saveStudy(page, "Create study");
   await expect(page.getByText("Study created successfully.")).toBeVisible();
 
   const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as { id: string; settings: { placeIcons?: string } }[];
@@ -1609,7 +1999,7 @@ test("the researcher chooses whether participants place icons by dragging or by 
     await placing.click();
     await page.getByRole("menuitem", { name: label }).click();
     await expect(placing).toHaveText(label!);
-    await page.getByRole("button", { name: "Update study" }).click();
+    await saveStudy(page, "Update study");
     await expect(page.getByText("Study updated successfully.")).toBeVisible();
     await expect(page).toHaveURL(`${ADMIN}/study/overview`);
     expect(await saved()).toBe(value);
@@ -1626,9 +2016,9 @@ test("a study with a Task reminder button text from #205 opens and saves without
 
   await page.goto(`${ADMIN}/study/edit/${id}`);
   const screen1 = page.getByRole("article", { name: "Mapping Screen 1" });
-  await expect(screen1.getByRole("textbox", { name: "Task reminder", exact: true })).toContainText("Verbinde alle Symbole.");
-  await expect(page.getByText("Task reminder button")).toHaveCount(0);
-  await page.getByRole("button", { name: "Update study" }).click();
+  await expect(screen1.getByRole("textbox", { name: "Written task instruction", exact: true })).toContainText("Verbinde alle Symbole.");
+  await expect(page.getByText("Task reminder button", { exact: true })).toHaveCount(0);
+  await saveStudy(page, "Update study");
   await expect(page.getByText("Study updated successfully.")).toBeVisible();
   await expect(page).toHaveURL(`${ADMIN}/study/overview`);
 
@@ -1636,12 +2026,12 @@ test("a study with a Task reminder button text from #205 opens and saves without
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Next" }).click();
   await waitForCanvas(page, "mapping1");
-  const popup = page.getByRole("dialog", { name: "Task reminder" });
+  const popup = page.getByRole("dialog", { name: "Written task instruction" });
   await expect(popup).toContainText("Verbinde alle Symbole.");
   await popup.getByRole("button", { name: "Close" }).click();
   await expect(popup).toBeHidden();
   await expect(page.getByText("Aufgabe")).toHaveCount(0);
-  await page.getByRole("button", { name: "Task reminder" }).click();
+  await page.getByRole("button", { name: "View written instructions" }).click();
   await expect(popup).toBeVisible();
 });
 

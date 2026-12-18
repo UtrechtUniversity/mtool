@@ -97,14 +97,15 @@ function Studies({ studies }: { studies: Study[] }) {
         rows={studies}
         rowKey={(s) => s.id}
         columns={[
-          { name: "Name", value: (s) => s.settings.topic, sortable: true },
-          { name: "Description", value: (s) => s.settings.description, sortable: true },
+          { name: "Name", value: (s) => s.settings.topic, sortable: true, minWidth: "120px" },
+          { name: "Description", value: (s) => s.settings.description, sortable: true, minWidth: "120px" },
           { name: "Created at", value: (s) => dateString(s.createdAt), sortable: true, width: "175px" },
           { name: "Updated at", value: (s) => dateTimeString(s.updatedAt), sortValue: (s) => s.updatedAt, sortable: true, width: "190px" },
           {
             name: "Actions",
             // Room for all five buttons, now that two date columns share the width with Name and Description.
             width: "310px",
+            pinned: true,
             cell: (s) => (
               <div className="flex -space-x-px">
                 <ActionButton icon={editIcon} tooltip="Edit study" to={`/study/edit/${s.id}`} />

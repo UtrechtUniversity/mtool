@@ -3,6 +3,7 @@ import menuIcon from "@material-symbols/svg-400/outlined/menu.svg";
 import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
 import { Toaster, toast } from "@mtool/ui/components/sonner";
+import { startAnalytics } from "@mtool/ui/lib/analytics";
 import { cn } from "@mtool/ui/lib/utils";
 import { useEffect, useState } from "react";
 import { Link, Links, Meta, NavLink, Outlet, Scripts, ScrollRestoration, useNavigate, useNavigation } from "react-router";
@@ -12,6 +13,8 @@ import { currentAccount, useAccount, useNotice } from "./lib/store";
 // Importing the page researchers come in through here makes the page preload it with the app
 // (#69), instead of discovering its modules one import at a time after the route has loaded.
 import "./routes/login";
+
+startAnalytics();
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (

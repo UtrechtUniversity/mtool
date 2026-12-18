@@ -1,4 +1,4 @@
-import { BUTTON_LABELS, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newPracticeTask, studySettings, type PracticeTask } from "@mtool/schemas";
+import { BUTTON_LABELS, DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newPracticeTask, SAME_FIXED_IMAGE_MESSAGE, studySettings, type PracticeTask } from "@mtool/schemas";
 import { describe, expect, it } from "vitest";
 import { validSettings } from "../fixtures.ts";
 import { toParticipantStudy } from "./participant-study.ts";
@@ -221,11 +221,10 @@ describe("start icon and direction check (#36)", () => {
     expect(p.pathErrorMessage).toBe(DEFAULT_PATH_ERROR_MESSAGE);
   });
 
-  it("refuses a start icon at the position of the fixed icon", () => {
+  it("accepts a start icon at the height of the end icon, as they are at the left and right (#365)", () => {
     const s = validSettings();
-    s.mapping1 = { ...s.mapping1!, startIcon: { image: { link: DEFAULT_MEDIA.startIconImage }, position: s.mapping1!.fixedIcon.position, movable: false } };
-    expect(studySettings.safeParse(s).error?.issues[0]?.path).toEqual(["mapping1", "startIcon", "position"]);
-    s.mapping1.fixedIcon = { ...s.mapping1.fixedIcon, image: { link: "" } };
+    s.mapping1 = { ...s.mapping1!, startIcon: { image: { link: DEFAULT_MEDIA.startIconImage }, position: "left-center", movable: false } };
+    expect(s.mapping1.fixedIcon.position).toBe("right-center");
     expect(studySettings.safeParse(s).success).toBe(true);
   });
 
@@ -233,6 +232,32 @@ describe("start icon and direction check (#36)", () => {
     const s = validSettings();
     s.mapping1 = { ...s.mapping1!, startIcon: { image: { link: s.mapping1!.fixedIcon.image.link }, position: "top-left", movable: false } };
     expect(studySettings.safeParse(s).error?.issues[0]?.path).toEqual(["mapping1", "startIcon", "image"]);
+  });
+});
+
+describe("center icon (#365)", () => {
+  it("is absent for the participant app in studies saved before it", () => {
+    const s = validSettings();
+    delete s.mapping1!.centerIcon;
+    expect(toParticipantStudy(crypto.randomUUID(), s, new Map()).mapping1).toMatchObject({ centerIcon: "", centerIconName: "", centerIconPosition: "center", centerIconMovable: false });
+  });
+
+  it("is passed with the upload name of its image, and keeps that name on save", () => {
+    const s = validSettings();
+    s.mapping1 = { ...s.mapping1!, centerIcon: { image: { link: "/media/a/tree.png" }, position: "top-center", movable: true } };
+    const names = new Map([["/media/a/tree.png", "Tree"]]);
+    expect(toParticipantStudy(crypto.randomUUID(), s, names).mapping1).toMatchObject({ centerIcon: "/media/a/tree.png", centerIconName: "Tree", centerIconPosition: "top-center", centerIconMovable: true });
+    expect(withIconNames(s, names).mapping1!.centerIcon!.name).toBe("Tree");
+  });
+
+  it("refuses a center icon with the image of the start or end icon", () => {
+    const s = validSettings();
+    s.mapping1 = { ...s.mapping1!, centerIcon: { image: { link: s.mapping1!.fixedIcon.image.link }, position: "center", movable: false } };
+    expect(studySettings.safeParse(s).error?.issues[0]).toMatchObject({ path: ["mapping1", "centerIcon", "image"], message: SAME_FIXED_IMAGE_MESSAGE });
+    s.mapping1.fixedIcon = { ...s.mapping1.fixedIcon, image: { link: "" } };
+    expect(studySettings.safeParse(s).success).toBe(true);
+    s.mapping1.startIcon = { image: { link: s.mapping1.centerIcon!.image.link }, position: "left-center", movable: false };
+    expect(studySettings.safeParse(s).error?.issues[0]?.path).toEqual(["mapping1", "centerIcon", "image"]);
   });
 });
 
@@ -304,7 +329,7 @@ describe("hover labels of the right panel (#300)", () => {
   it("are the researcher's texts, with the default for an empty field", () => {
     const parsed = studySettings.parse(validSettings({ buttonLabels: { replay: " Wiederholen ", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "" } }));
     const p = toParticipantStudy(crypto.randomUUID(), parsed, new Map());
-    expect(p.buttonLabels).toMatchObject({ replay: "Wiederholen", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "Delete", question: "Question" });
+    expect(p.buttonLabels).toMatchObject({ replay: "Wiederholen", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "Delete", question: "Play audio for an icon", faq: "FAQ" });
   });
 
   it("refuses a label longer than 100 characters", () => {

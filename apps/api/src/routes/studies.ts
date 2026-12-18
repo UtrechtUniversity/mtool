@@ -17,7 +17,7 @@ const idParams = z.object({ id: z.uuid() });
 const notOwned = { message: "Researcher does not own a study with given ID!" };
 // Names are unique per researcher only, so this never tells about other researchers' studies.
 const nameTaken = { message: "You already have a study with this name. Please choose another name." };
-// Sanitising can empty a required message, so the result is validated again.
+// Sanitising can empty a required text, so the result is validated again.
 /** The checks made when saving only, so studies saved before them keep loading. */
 const settingsErrorOf = (s: StudySettings) => mappingIconError(s) ?? (s.barChart ? barChartError(s.barChart) : null);
 

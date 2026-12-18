@@ -1,4 +1,4 @@
-import { newStudy, type StudySettings } from "@mtool/schemas";
+import { newBarChart, newMapping, newStudy, type StudySettings } from "@mtool/schemas";
 
 /** Valid study settings, based on the defaults of Study creation. */
 export function validSettings(overrides: Partial<StudySettings> = {}): StudySettings {
@@ -8,8 +8,9 @@ export function validSettings(overrides: Partial<StudySettings> = {}): StudySett
     topic: "Fish stock",
     introduction: { ...draft.introduction, message: "Welcome!" },
     thankYou: { ...draft.thankYou, message: "Thank you!" },
+    mapping2: newMapping(),
     barChart: {
-      ...draft.barChart!,
+      ...newBarChart(),
       title: "Catch",
       xTitle: "Year",
       xStart: 2020,

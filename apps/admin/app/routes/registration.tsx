@@ -13,19 +13,24 @@ export default function Registration() {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [terms, setTerms] = useState(false);
+  // While the server sends the confirmation mail, a second submit would report the new account as already existing (#427).
+  const [busy, setBusy] = useState(false);
   const termsId = useId();
 
   async function signup(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (password !== confirmation) return setError("Error: Passwords do not match.");
     if (password.length < 8) return setError("Error: Password is too short. Minimum 8 characters.");
     if (!terms) return setError("Error: Please accept the terms and conditions.");
     if (!/.+@.+\..+/.test(email)) return setError("Error: Email format is wrong.");
+    setBusy(true);
     try {
       await api.register(email, password);
       navigate("/registration-confirmed", { state: { email } });
     } catch (err) {
       setError(errorMessage(err, "Signup Error"));
+      setBusy(false);
     }
   }
 
@@ -49,7 +54,7 @@ export default function Registration() {
             terms and conditions
           </a>
         </div>
-        <Button type="submit" variant="info" className={largeButton}>
+        <Button type="submit" variant="info" className={largeButton} disabled={busy}>
           Sign up
         </Button>
       </form>

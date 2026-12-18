@@ -24,8 +24,11 @@ export type MediaFolder = z.infer<typeof mediaFolder>;
 
 export const MAX_FILE_SIZE_MB = 100;
 
-// The file chooser of the reference version (`file-field` in media/upload.cljs), plus FLAC as in Surya's code.
-export const UPLOAD_ACCEPT = ".mp3,.mp4,.png,.jpg,.jpeg,.flac";
+// The file chooser of the reference version (`file-field` in media/upload.cljs), plus FLAC as in Surya's code, and
+// .m4a for audio in an MP4 container, because an .mp4 always counts as video.
+export const UPLOAD_ACCEPT = ".mp3,.m4a,.mp4,.png,.jpg,.jpeg,.flac";
+
+export const UNSUPPORTED_MEDIA_MESSAGE = "This type of file is not supported. Please use .png or .jpg for images, .mp3, .m4a or .flac for audio, and .mp4 for videos.";
 
 // The formats Surya's code detects (`mime-type-map` in media_types.clj).
 export const MEDIA_CONTENT_TYPES: Record<string, MediaType> = {
@@ -62,15 +65,11 @@ const EXTENSION_CONTENT_TYPES: Record<string, string> = {
   flac: "audio/flac",
 };
 
-// Containers that also hold only audio (or video), so the researcher confirms the type.
-const AMBIGUOUS_CONTENT_TYPES = new Set(["video/mp4", "video/webm", "audio/ogg"]);
-
 /** The media type of a file from its extension, or null when unknown. */
-export function detectMediaType(filename: string): { type: MediaType; ambiguous: boolean } | null {
+export function detectMediaType(filename: string): MediaType | null {
   const extension = filename.includes(".") ? filename.toLowerCase().split(".").at(-1)! : "";
   const contentType = EXTENSION_CONTENT_TYPES[extension];
-  const type = contentType && MEDIA_CONTENT_TYPES[contentType];
-  return contentType && type ? { type, ambiguous: AMBIGUOUS_CONTENT_TYPES.has(contentType) } : null;
+  return (contentType && MEDIA_CONTENT_TYPES[contentType]) || null;
 }
 
 

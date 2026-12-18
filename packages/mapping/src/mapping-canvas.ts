@@ -8,15 +8,18 @@ import {
   arrowName,
   arrowOutline,
   arrowSettings,
+  backInLeftPanel,
   canvasSettings,
   clampView,
   clearOfLeftPanel,
   connectionGeometry,
   distance,
   factorSettings,
+  fixedIconPlace,
   freeSpot,
   fromView,
   LARGE_CANVAS,
+  leftPanelDivider,
   mappingButtonPlaces,
   NO_ZOOM,
   outsideMappingArea,
@@ -54,7 +57,8 @@ export interface MappingCanvasOptions {
   /** Image of the fixed icon, "" for none. */
   fixedIcon: string;
   fixedIconName: string;
-  fixedIconPosition: FixedPosition;
+  /** Absent for a Practice task without a chosen position; see `fixedIconPlace`. */
+  fixedIconPosition?: FixedPosition;
   /** The fixed icon can be moved on the canvas, as in the Practice task. */
   fixedIconMovable?: boolean;
   /** Image of the start icon (#36), "" or absent for none. With it the fixed icon is the end point. */
@@ -62,6 +66,11 @@ export interface MappingCanvasOptions {
   startIconName?: string;
   startIconPosition?: FixedPosition;
   startIconMovable?: boolean;
+  /** Image of the center icon (#365), "" or absent for none. It is neither start nor end. */
+  centerIcon?: string;
+  centerIconName?: string;
+  centerIconPosition?: FixedPosition;
+  centerIconMovable?: boolean;
   /** Refuses arrows into the start icon or out of the end icon; see `pathError`. */
   directionCheck?: boolean;
   /** Called when the participant draws an arrow that the direction check refuses. */
@@ -95,7 +104,7 @@ export interface MappingCanvasOptions {
   onZoom?: (view: View) => void;
   /** Off: the mouse wheel does not zoom (#242); a pinch on a touchpad or tablet and the buttons still do. Default on. */
   wheelZoom?: boolean;
-  /** How icons go from the left panel onto the canvas (#28): dragged, or clicked and then a spot clicked. Absent: both, as in the Practice task editor. */
+  /** How icons go from the left panel onto the canvas (#28) and back (#356): dragged, or clicked and then a spot clicked. Absent: both, as in the Practice task editor. */
   placeIcons?: PlaceIcons;
   /** The page shows the zoom buttons (`zoomButtonPlaces`) over the drawing area, so icons are not placed under them (#242). */
   zoomButtons?: boolean;
@@ -153,8 +162,10 @@ interface Factor {
   name: string;
   label: string;
   fixed: boolean;
-  /** The start icon, also `fixed`; the other fixed icon is the end icon (#36). */
+  /** The start icon, also `fixed`; the fixed icon that is neither start nor `center` is the end icon (#36). */
   start: boolean;
+  /** The center icon (#365), also `fixed`. */
+  center?: boolean;
   /** Added by the participant: a box with its name instead of an image, always on the canvas. */
   custom: boolean;
   audio: string;
@@ -358,15 +369,15 @@ function arrowObject(start: XY, length: number, headSize: number, lineWidth: num
 // How far the pointer may move before a click becomes a drag.
 const DRAG_DISTANCE = 8;
 
-const isTouch = (e: TPointerEvent) => ("pointerType" in e ? e.pointerType === "touch" : "touches" in e);
+export const isTouch = (e: TPointerEvent) => ("pointerType" in e ? e.pointerType === "touch" : "touches" in e);
 
 const zoomSteps = (zoom: number) => Math.log(zoom) / Math.log(ZOOM_STEP);
 
 export class MappingCanvas {
   readonly canvas: Canvas;
   private readonly panels: Rect[];
-  // The soft border between the function buttons and the arrow buttons in the right panel.
-  private readonly divider = new Rect({ height: 1, originX: "left", originY: "top", selectable: false, evented: false, strokeWidth: 0 });
+  // The soft borders in the right panel between the function buttons and the arrow buttons, and above the Next hand, and in the left panel below the Previous hand (#399).
+  private readonly dividers = [0, 1, 2].map(() => new Rect({ height: 1, originX: "left", originY: "top", selectable: false, evented: false, strokeWidth: 0 }));
   private cs: CanvasSettings;
   private fs: FactorSettings;
   private as: ArrowSettings;
@@ -401,14 +412,12 @@ export class MappingCanvas {
   constructor(el: HTMLCanvasElement, o: MappingCanvasOptions) {
     this.o = o;
     this.cs = canvasSettings(o.width, o.height);
-    this.fs = factorSettings(this.cs, o.mappingType, o.icons.length, !!o.customIcons);
+    this.fs = factorSettings(this.cs, o.mappingType, o.icons.length, !!o.customIcons, o.ownPractice);
     this.as = arrowSettings(this.cs, o.mappingType, o.arrows, o.ownPractice, o.reminderButton, o.faqButton);
     ({ canvas: this.canvas, panels: this.panels } = createPanelCanvas(el, this.cs, (p, e) => this.onEmptyDown(p, e)));
-    this.placeDivider();
-    this.canvas.add(this.divider);
+    this.placeDividers();
+    this.canvas.add(...(o.showPrevious ? this.dividers : this.dividers.slice(0, 2)));
     if (this.fs.newConceptBox) o.onNewConceptBox?.(this.fs.newConceptBox);
-    this.placeDivider();
-    this.canvas.add(this.divider);
     this.canvas.on("mouse:move", (e) => this.onDragMove(e.scenePoint));
     this.canvas.on("mouse:up", (e) => this.onDragEnd(e.scenePoint));
     this.placeClip();
@@ -420,12 +429,14 @@ export class MappingCanvas {
     const { fs, o } = this;
     this.as.used.forEach((weight, i) => this.addArrowButton(weight, this.as.positions[i]!));
 
-    const fixedAt = fs.fixedFactorPositions[o.fixedIconPosition];
+    const fixedAt = fixedIconPlace(fs, o.fixedIconPosition);
     const startAt = fs.fixedFactorPositions[this.startPosition()];
+    const centerAt = fs.fixedFactorPositions[this.centerPosition()];
     const images = await Promise.all([
       ...o.icons.map((icon, i) => iconObject(icon.image, icon.name, fs.iconSize, this.panelPosition(i))),
       o.fixedIcon ? iconObject(o.fixedIcon, o.fixedIconName, fs.iconSize, fixedAt) : null,
       o.startIcon ? iconObject(o.startIcon, this.startName(), fs.iconSize, startAt) : null,
+      o.centerIcon ? iconObject(o.centerIcon, this.centerName(), fs.iconSize, centerAt) : null,
     ]);
     o.icons.forEach((icon, i) =>
       this.addFactor({ name: icon.name, label: icon.label ?? "", fixed: false, start: false, custom: false, audio: icon.audio, image: images[i]!, home: this.panelPosition(i) }),
@@ -434,6 +445,8 @@ export class MappingCanvas {
     if (fixedImage) this.addFactor({ name: o.fixedIconName, label: "", fixed: true, start: false, custom: false, audio: "", image: fixedImage, home: fixedAt });
     const startImage = images[o.icons.length + 1];
     if (startImage) this.addFactor({ name: this.startName(), label: "", fixed: true, start: true, custom: false, audio: "", image: startImage, home: startAt });
+    const centerImage = images[o.icons.length + 2];
+    if (centerImage) this.addFactor({ name: this.centerName(), label: "", fixed: true, start: false, center: true, custom: false, audio: "", image: centerImage, home: centerAt });
 
     this.buttons = await addButtons(this.canvas, this.buttonPlaces(), {
       question: () => this.onQuestion(),
@@ -463,10 +476,12 @@ export class MappingCanvas {
     return mappingButtonPlaces(this.cs, this.o.showPrevious, this.o.reminderButton, this.o.faqButton);
   }
 
-  private placeDivider() {
-    const { left, top, width, color } = rightPanelLayout(this.cs, this.o.reminderButton, this.o.faqButton).divider;
-    this.divider.set({ left, top, width, fill: color });
-    this.divider.setCoords();
+  private placeDividers() {
+    const panel = rightPanelLayout(this.cs, this.o.reminderButton, this.o.faqButton);
+    [panel.divider, panel.handDivider, leftPanelDivider(this.cs)].forEach(({ left, top, width, color }, i) => {
+      this.dividers[i]!.set({ left, top, width, fill: color });
+      this.dividers[i]!.setCoords();
+    });
   }
 
   private panelPosition(i: number): XY {
@@ -481,11 +496,19 @@ export class MappingCanvas {
     return this.o.startIconName || fixedIconName(this.o.startIcon ?? "");
   }
 
+  private centerPosition(): FixedPosition {
+    return this.o.centerIconPosition ?? "center";
+  }
+
+  private centerName() {
+    return this.o.centerIconName || fixedIconName(this.o.centerIcon ?? "");
+  }
+
   /** Fixed on the drawing area like the icons, so it zooms and moves with it (#303). */
   private placePracticeImage() {
-    const { cs, practiceImage: image, view } = this;
+    const { cs, fs, practiceImage: image, view } = this;
     if (!image) return;
-    const scale = Math.min(cs.practiceImageHeight / image.height, cs.availableWidth / image.width);
+    const scale = Math.min(fs.practiceImageHeight / image.height, cs.availableWidth / image.width);
     image.scale(scale * view.zoom);
     const at = toView(cs, view, {
       x: cs.w - cs.rightSideWidth - cs.practiceImageMargin - (image.width * scale) / 2,
@@ -506,7 +529,7 @@ export class MappingCanvas {
     const moved = this.factors.map((f) => f.custom || (this.isOnCanvas(f) && (f.at.x !== f.home.x || f.at.y !== f.home.y)));
     this.reset();
     this.cs = canvasSettings(width, height);
-    this.fs = factorSettings(this.cs, this.o.mappingType, this.o.icons.length, !!this.o.customIcons);
+    this.fs = factorSettings(this.cs, this.o.mappingType, this.o.icons.length, !!this.o.customIcons, this.o.ownPractice);
     this.as = arrowSettings(this.cs, this.o.mappingType, this.o.arrows, this.o.ownPractice, this.o.reminderButton, this.o.faqButton);
     const { cs, fs, as } = this;
     if (fs.newConceptBox) this.o.onNewConceptBox?.(fs.newConceptBox);
@@ -514,7 +537,7 @@ export class MappingCanvas {
 
     this.canvas.setDimensions({ width, height });
     layoutPanels(this.panels, cs);
-    this.placeDivider();
+    this.placeDividers();
     this.placeClip();
     for (const button of this.arrowButtons.values()) this.canvas.remove(button);
     this.arrowButtons.clear();
@@ -523,7 +546,7 @@ export class MappingCanvas {
     this.placePracticeImage();
 
     this.factors.forEach((f, i) => {
-      if (f.fixed) f.home = fs.fixedFactorPositions[f.start ? this.startPosition() : this.o.fixedIconPosition];
+      if (f.fixed) f.home = fixedIconPlace(fs, f.start ? this.startPosition() : f.center ? this.centerPosition() : this.o.fixedIconPosition);
       else if (!f.custom) f.home = this.panelPosition(i);
       f.at = moved[i] ? { x: cs.leftSideWidth + ((f.at.x - old.leftSideWidth) * cs.availableWidth) / old.availableWidth, y: (f.at.y * cs.h) / old.h } : f.home;
       this.placeFactor(f);
@@ -699,11 +722,16 @@ export class MappingCanvas {
   }
 
   private onEmptyClick(shown: XY) {
-    // Clicking beside the icons cancels a started arrow, as clicking its start again does (#28).
-    if (this.drawing.state === "tailPositioned") this.undoArrowStart(this.drawing.weight);
+    // Clicking beside the icons cancels a started arrow (#28), and the chosen arrow with it, so nothing stays highlighted (#409).
+    if (this.drawing.state === "tailPositioned") return this.reset();
     if (this.drawing.state !== "notStarted") return;
     const selected = this.selection;
     this.removeHighlight();
+    if (selected?.kind === "factor" && this.isOnCanvas(selected.factor) && this.canPutBack(selected.factor, shown, "click")) {
+      this.removeFactor(selected.factor);
+      this.disableFactorForShortTime(selected.factor);
+      return;
+    }
     // Icons on the canvas move by dragging only (#28), so a click beside a selected one just cancels it (#264).
     if (selected?.kind !== "factor" || this.isOnCanvas(selected.factor) || !this.canMove(selected.factor) || !this.canLeavePanel(selected.factor, "click")) return;
     const p = this.dropPlace(selected.factor, shown, false);
@@ -716,10 +744,15 @@ export class MappingCanvas {
   }
 
   // Dragging an icon (#15), or clicking it and then a spot on the canvas as in the reference version, takes it out of
-  // the left panel; the study chooses one of them (#28). Icons on the canvas are only dragged (#264).
+  // the left panel; the study chooses one of them (#28). Icons on the canvas are only dragged (#264), and go back in
+  // the left panel the way they came out of it (#356).
 
   private canLeavePanel(f: Factor, way: PlaceIcons) {
     return this.isOnCanvas(f) || (this.o.placeIcons ?? way) === way;
+  }
+
+  private canPutBack(f: Factor, shown: XY, way: PlaceIcons) {
+    return !f.fixed && (this.o.placeIcons ?? way) === way && backInLeftPanel(this.cs, this.fs.iconSize, shown);
   }
 
   private startDrag(f: Factor, p: XY) {
@@ -748,15 +781,17 @@ export class MappingCanvas {
     this.redrawConnections(d.factor);
   }
 
-  /** Places a dragged icon where it is released, or puts it back where it came from when it may not go there. */
+  /** Places a dragged icon where it is released, or puts it back where it came from when it may not go there; released over the left panel it goes back in there. */
   private onDragEnd(shown: XY) {
     const d = this.drag;
     this.drag = null;
     if (!d?.moved) return;
+    if (d.fromPlaced && this.canPutBack(d.factor, shown, "drag")) return this.removeFactor(d.factor);
     const p = this.dropPlace(d.factor, shown, true);
     this.moveFactor(d.factor, p ?? d.from, p ? true : d.fromPlaced);
     this.redrawConnections(d.factor);
     this.removeHighlight();
+    if (p) this.o.onChange?.();
   }
 
   private onFactor(f: Factor) {
@@ -852,6 +887,8 @@ export class MappingCanvas {
     if (f.custom) return this.removeCustomIcon(f);
     for (const c of this.connectionsOf(f)) this.removeConnection(c);
     this.moveFactor(f, f.home, false);
+    // Removing the arrows reports a change too, but while the icon is not back yet, and an icon can have none (#356).
+    this.o.onChange?.();
   }
 
   /**
@@ -1032,12 +1069,12 @@ export class MappingCanvas {
 
   private canMove(f: Factor) {
     if (!f.fixed) return true;
-    return !!(f.start ? this.o.startIconMovable : this.o.fixedIconMovable);
+    return !!(f.start ? this.o.startIconMovable : f.center ? this.o.centerIconMovable : this.o.fixedIconMovable);
   }
 
-  /** With a start icon, the start and end icon are marked as such; a fixed icon alone stays as it was. */
+  /** With a start icon, the start and end icon are marked as such; an end icon alone and the center icon stay as they were. */
   private badgeOf(f: Factor): IconLabel["badge"] {
-    if (!f.fixed || !this.startFactor) return undefined;
+    if (!f.fixed || f.center || !this.startFactor) return undefined;
     return f.start ? "Start" : "End";
   }
 
@@ -1046,7 +1083,7 @@ export class MappingCanvas {
   }
 
   private get endFactor() {
-    return this.factors.find((f) => f.fixed && !f.start);
+    return this.factors.find((f) => f.fixed && !f.start && !f.center);
   }
 
   /** With the direction check, no arrow points into the start icon or away from the end icon; a double-headed arrow does both. */
@@ -1209,6 +1246,7 @@ export class MappingCanvas {
         name: f.name,
         fixed: f.fixed,
         ...(f.start ? { start: true } : {}),
+        ...(f.center ? { center: true } : {}),
         ...(f.custom ? { custom: true } : {}),
         placed: this.isOnCanvas(f),
         ...f.at,

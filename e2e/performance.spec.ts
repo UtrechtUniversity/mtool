@@ -1,4 +1,4 @@
-import { DEFAULT_MEDIA, newStudy, type MappingIcon } from "@mtool/schemas";
+import { DEFAULT_MEDIA, newBarChart, type MappingIcon } from "@mtool/schemas";
 import { expect, test, type APIRequestContext, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -151,7 +151,7 @@ async function boundsStudy(request: APIRequestContext) {
       introduction: { ...base.introduction, ...text("<p>Introduction</p>") },
       mapping1: { ...base.mapping1!, ...text("<p>Screen 1</p>"), icons: await icons(1) },
       mapping2: { ...base.mapping1!, ...text("<p>Screen 2</p>"), icons: await icons(2) },
-      barChart: { ...newStudy().barChart!, title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
+      barChart: { ...newBarChart(), title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
     }),
   );
 }
@@ -322,7 +322,7 @@ test("the images and fail audio of later screens are requested on the welcome pa
     ...base,
     mapping1: { ...base.mapping1!, icons: [{ name: "one", image: { link: one.link }, use: true }] },
     mapping2: { ...base.mapping1!, icons: [{ name: "two", image: { link: two.link }, use: true }], fixedIcon: { ...base.mapping1!.fixedIcon, image: { link: end.link } } },
-    barChart: { ...newStudy().barChart!, title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
+    barChart: { ...newBarChart(), title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
   });
   const requested: string[] = [];
   page.on("request", (r) => requested.push(decodeURIComponent(new URL(r.url()).pathname)));

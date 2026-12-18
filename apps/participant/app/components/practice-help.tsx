@@ -1,5 +1,5 @@
 import zoomInIcon from "@material-symbols/svg-400/outlined/zoom_in.svg";
-import { boxToView, canvasSettings, PRACTICE_HELP_WINDOW, type View } from "@mtool/mapping";
+import { boxToView, canvasSettings, PRACTICE_HELP_WINDOW, practiceHelpSvg, type PracticeHelpOptions, type View } from "@mtool/mapping";
 import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle } from "@mtool/ui/components/dialog";
@@ -16,8 +16,9 @@ const ENLARGE_SPACE = 36;
  * Like that image it lets clicks through to the canvas, so icons can be placed under it; its corner button enlarges it.
  * `left`: at the top left instead, so it doesn't cover a fixed icon at the top right (#270).
  * It is fixed on the drawing area: it zooms and moves with `view`, the zoom of the canvas (#303).
+ * Its arrows are as thick next to the icons as on the canvas in this window (#367).
  */
-export function PracticeHelpImage({ svg, buttonClass, left = false, view }: { svg: string; buttonClass: string; left?: boolean; view: View }) {
+export function PracticeHelpImage({ help, buttonClass, left = false, view }: { help: Omit<PracticeHelpOptions, "window">; buttonClass: string; left?: boolean; view: View }) {
   const [win, setWin] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -26,6 +27,7 @@ export function PracticeHelpImage({ svg, buttonClass, left = false, view }: { sv
     return () => window.removeEventListener("resize", resize);
   }, []);
   const cs = canvasSettings(win.w, win.h);
+  const svg = practiceHelpSvg({ ...help, window: { width: win.w, height: win.h } });
   const width = cs.availableWidth * 0.4;
   const height = width / ASPECT;
   const x = left ? cs.leftSideWidth + cs.practiceImageMargin : cs.w - cs.rightSideWidth - cs.practiceImageMargin - width;

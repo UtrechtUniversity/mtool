@@ -28,3 +28,12 @@ export const useNotice = () => useSyncExternalStore(notice.subscribe, notice.get
 
 export const currentAccount = createStore<Account | null>(null);
 export const useAccount = () => useSyncExternalStore(currentAccount.subscribe, currentAccount.get);
+
+// Set when a request finds the login gone while the app still had an account, so the page asks to log in
+// again instead of showing empty lists (#398).
+export const sessionExpired = createStore(false);
+export const useSessionExpired = () => useSyncExternalStore(sessionExpired.subscribe, sessionExpired.get);
+
+// How often the login was found gone, so a page can tell whether its data was loaded before or after the last time.
+export const expiries = createStore(0);
+export const useExpiries = () => useSyncExternalStore(expiries.subscribe, expiries.get);

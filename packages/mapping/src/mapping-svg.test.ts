@@ -38,6 +38,12 @@ describe("mappingSvg", () => {
     expect(count(svg, "<image")).toBe(5);
   });
 
+  it("draws the soft borders of the panels, the one below the Previous hand only with that hand (#399)", () => {
+    const border = 'height="1" fill="#C8C8C8"';
+    expect(count(mappingSvg(options()), border)).toBe(3);
+    expect(count(mappingSvg(options({ showPrevious: false })), border)).toBe(2);
+  });
+
   it("draws a connection from the edge of one icon to the edge of the other", () => {
     const svg = mappingSvg(options({ connections: [["A", "B", -2]] }));
     const as = arrowSettings(canvasSettings(1000, 600), "mapping1", flags);
@@ -131,7 +137,7 @@ describe("practiceHelpSvg", () => {
     expect(count(svg, "<g transform")).toBe(2);
     expect(svg).toContain(">++</text>");
     expect(svg).toContain(">-</text>");
-    const size = factorSettings(cs, "practiceMapping", 3).iconSize;
+    const size = factorSettings(cs, "practiceMapping", 3, false, true).iconSize;
     const fishX = cs.leftSideWidth + 0.2 * cs.availableWidth - size / 2;
     expect(svg).toContain(`<image href="/api/files/a/fish.png" x="${Math.round(fishX * 100) / 100}"`);
   });
@@ -146,10 +152,53 @@ describe("practiceHelpSvg", () => {
 
   it("keeps an icon of a solution drawn on the higher canvas before #283 inside the image", () => {
     const cs = canvasSettings(1280, 576);
-    const size = factorSettings(cs, "practiceMapping", 3).iconSize;
+    const size = factorSettings(cs, "practiceMapping", 3, false, true).iconSize;
     const svg = practiceHelpSvg({ ...task, positions: { ...task.positions, fish: { x: 0.2, y: 0.99 } } });
     const y = Number(/<image href="\/api\/files\/a\/fish.png" x="[\d.]+" y="([\d.]+)"/.exec(svg)![1]);
     expect(y + size).toBeLessThanOrEqual(576 + 0.01);
+  });
+
+  it("shows the fixed icon at its chosen position, also when the task was saved with it at three quarters of the height (#347)", () => {
+    const cs = canvasSettings(1280, 576);
+    const size = factorSettings(cs, "practiceMapping", 3, false, true).iconSize;
+    const centerY = (svg: string, name: string) => Number(new RegExp(`<image href="/api/files/a/${name}.png" x="[\\d.]+" y="([\\d.]+)"`).exec(svg)![1]) + size / 2;
+    const chosen = practiceHelpSvg({ ...task, fixedIconPosition: "right-center" });
+    expect(centerY(chosen, "sea")).toBeCloseTo(576 / 2, 1);
+    expect(centerY(chosen, "fish")).toBeCloseTo(0.3 * 576, 1);
+    expect(count(chosen, "<g transform")).toBe(2);
+    expect(centerY(practiceHelpSvg(task), "sea")).toBeCloseTo(0.75 * 576, 1);
+  });
+
+  it("draws the arrows as thick next to the icons as on the canvas of the participant's window, for every strength (#367)", () => {
+    const weighted = { ...flags, useWeightedArrows: true };
+    const solution: [string, string, number][] = [
+      ["fish", "sea", 3],
+      ["boat", "fish", 2],
+      ["net", "boat", 1],
+    ];
+    // An arrow pointing right is drawn unrotated; the fourth and fifth points of its outline are the ends of its line at the start.
+    const lineWidth = (svg: string, n: number) => {
+      const points = /<polygon points="([^"]+)"/g;
+      let m: RegExpExecArray | null = null;
+      for (let i = 0; i <= n; i++) m = points.exec(svg);
+      const ys = m![1]!.split(" ").map((p) => Number(p.split(",")[1]));
+      return ys[3]! - ys[4]!;
+    };
+    const positions = { fish: { x: 0.2, y: 0.3 }, boat: { x: 0.5, y: 0.3 }, net: { x: 0.8, y: 0.3 } };
+    const straight: [string, string, number][] = [
+      ["fish", "boat", 3],
+      ["boat", "net", 2],
+    ];
+    for (const window of [PRACTICE_HELP_WINDOW, { width: 1920, height: 945 }, { width: 1280, height: 720 }, { width: 1024, height: 768 }]) {
+      const svg = practiceHelpSvg({ ...task, solution: straight, positions, arrows: weighted, window });
+      const help = factorSettings(canvasSettings(1280, 576), "practiceMapping", 3, false, true).iconSize;
+      const cs = canvasSettings(window.width, window.height);
+      const icon = factorSettings(cs, "practiceMapping", 3, false, true).iconSize;
+      const as = arrowSettings(cs, "practiceMapping", weighted, true);
+      expect(lineWidth(svg, 0) / help).toBeCloseTo(as.lineWidth[3]! / icon, 2);
+      expect(lineWidth(svg, 1) / help).toBeCloseTo(as.lineWidth[2]! / icon, 2);
+    }
+    expect(practiceHelpSvg({ ...task, solution, arrows: weighted })).toBe(practiceHelpSvg({ ...task, solution, arrows: weighted, window: PRACTICE_HELP_WINDOW }));
   });
 
   it("leaves out arrows of icons without a position and is empty without a solution", () => {
