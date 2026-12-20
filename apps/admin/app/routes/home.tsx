@@ -102,7 +102,8 @@ export default function Home() {
           <p className="mb-2">If you use M-Tool in your research, please cite:</p>
           <ul className="list-disc space-y-2 pl-6">
             <li>
-              van den Broek, K. L., & Murken, L. (2027). <i>M-Tool: The Mental Model Mapping Tool</i> [Computer software]. Utrecht University.{" "}
+              van den Broek, K. L., & Murken, L. (2027). <i>M-Tool: The mental model mapping tool</i> (Version 3.0) [Computer software]. Utrecht
+              University.{" "}
               <External href="https://www.m-tool.org">https://www.m-tool.org</External>
             </li>
             <li>

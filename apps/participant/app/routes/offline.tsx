@@ -104,6 +104,7 @@ export default function Offline({ loaderData }: Route.ComponentProps) {
   const reload = () => void revalidator.revalidate();
   const [auto, setAuto] = useState(loaderData.autoUpdate);
   const updating = useRef(new Set<string>());
+  const mediaUpdated = useRef(new Set<string>());
 
   // Coming back online: check the login again, so the list and downloads become available. A server
   // that fails or can't be reached is asked again only after a pause: /api/health can answer, or the
@@ -142,6 +143,11 @@ export default function Offline({ loaderData }: Route.ComponentProps) {
     if (!auto) return;
     for (const u of updates) {
       if (updating.current.has(u.stored.study.id)) continue;
+      // Once per visit: a file that fails to download stays replaced, and would be tried again without end.
+      if (u.mediaOnly) {
+        if (mediaUpdated.current.has(u.stored.study.id)) continue;
+        mediaUpdated.current.add(u.stored.study.id);
+      }
       updating.current.add(u.stored.study.id);
       void download(u.stored.study.id, u.stored.accountId, u.study).finally(() => updating.current.delete(u.stored.study.id));
     }

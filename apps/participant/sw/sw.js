@@ -31,7 +31,7 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(page(request));
   } else if (url.origin !== self.location.origin || url.pathname.startsWith("/api/files/") || !url.pathname.startsWith("/api/")) {
-    event.respondWith(cached(request));
+    event.respondWith(cached(request, event.clientId));
   }
   // Other API requests always go to the network: the offline app keeps its data in IndexedDB.
 });
@@ -51,10 +51,24 @@ async function page(request) {
 }
 
 // Files of the app and downloaded study media come from the cache, the rest from the network.
-async function cached(request) {
-  const match = await caches.match(request.url, { ignoreVary: true });
-  if (match) return request.headers.has("range") ? ranged(request, match) : match;
-  return fetch(request);
+async function cached(request, clientId) {
+  const shell = await caches.match(request.url, { cacheName: SHELL, ignoreVary: true });
+  const match = shell ?? (await caches.match(request.url, { ignoreVary: true }));
+  if (!match) return fetch(request);
+  if (!shell && (await isOnlineStudyMedia(request, clientId))) {
+    const response = await Promise.race([fetch(request).catch(() => null), new Promise((resolve) => setTimeout(resolve, 4000, null))]);
+    if (response?.ok) return response;
+  }
+  return request.headers.has("range") ? ranged(request, match) : match;
+}
+
+// Default media are replaced under the same name, so a study opened with its online link asks the
+// server for them first; the copy of a download may be old (#446).
+async function isOnlineStudyMedia(request, clientId) {
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || !url.pathname.startsWith("/participant/")) return false;
+  const client = await self.clients.get(clientId);
+  return client !== undefined && !new URL(client.url).pathname.startsWith("/offline");
 }
 
 // Video and audio ask for byte ranges; Safari only plays media that answers them with 206.

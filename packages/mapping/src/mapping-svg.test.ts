@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { arrowSettings, canvasSettings, connectionGeometry, factorSettings } from "./geometry.ts";
-import { mappingSvg, PRACTICE_HELP_WINDOW, practiceHelpSvg, wrapText, type MappingSvgOptions } from "./mapping-svg.ts";
+import { arrowSettings, canvasSettings, connectionGeometry, factorSettings, PRACTICE_HELP_WINDOW } from "./geometry.ts";
+import { mappingSvg, practiceHelpSvg, wrapText, type MappingSvgOptions } from "./mapping-svg.ts";
 
 const flags = { usePositiveArrows: true, useNegativeArrows: true, useDoubleHeadedArrows: false, useWeightedArrows: true };
 const options = (overrides: Partial<MappingSvgOptions> = {}): MappingSvgOptions => ({
@@ -76,6 +76,13 @@ describe("mappingSvg", () => {
     expect(group[3]).toContain("<polygon");
     expect(group[3]).not.toContain(at(svg, "A"));
     expect(at(svg, "A")).toContain('x="30" y="275"');
+  });
+
+  it("does not zoom out for an icon at the right edge of a result from before the wider right panel (#441)", () => {
+    const atEdge = (x: number) => mappingSvg(options({ layout: { ...options().layout, icons: [{ name: "A", fixed: false, placed: true, x, y: 300, w: 40, h: 50 }] } }));
+    // The panel began at 875 of the 1000 px, now at 862.5.
+    expect(atEdge(854)).not.toContain("scale(");
+    expect(atEdge(856)).toContain("scale(");
   });
 
   it("draws an arrow to the fixed icon, not to a left panel icon with the same name", () => {

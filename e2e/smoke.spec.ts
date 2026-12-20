@@ -8,6 +8,7 @@ test("admin shows the home page", async ({ page }) => {
     await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
   }
   await expect(page.getByRole("navigation").getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByText("van den Broek, K. L., & Murken, L. (2027). M-Tool: The mental model mapping tool (Version 3.0) [Computer software]. Utrecht University. https://www.m-tool.org", { exact: true })).toBeVisible();
 });
 
 test("the buttons of the home page lead to sign-up and login (#403)", async ({ page }) => {

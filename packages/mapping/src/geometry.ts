@@ -21,10 +21,14 @@ export interface ArrowFlags {
 /** Weights of the arrow buttons from top to bottom; 0 is the double-headed arrow. */
 export const ARROW_WEIGHTS = [3, 2, 1, 0, -1, -2, -3] as const;
 
+/** The width of the right panel in windows of `w` wide before #441; saved results do not tell which width they were made with. */
+export const oldRightSideWidth = (w: number) => w / 8;
+
 export function canvasSettings(w: number, h: number) {
-  const rightSideWidth = w / 8;
+  // 10% wider for the larger function icons (#441); the hands, the arrow buttons and the space between the buttons keep their size.
+  const rightSideWidth = 1.1 * oldRightSideWidth(w);
   const leftSideWidth = w / 4.5;
-  const buttonSize = rightSideWidth / 3;
+  const buttonSize = oldRightSideWidth(w) / 3;
   const availableWidth = w - leftSideWidth - rightSideWidth;
   const mappingCenterX = leftSideWidth + availableWidth / 2;
   return {
@@ -67,8 +71,19 @@ export function factorPositions(lineHeight: number, leftSideWidth: number, n: nu
 
 // The rows of the 15 default icons of a Mapping screen; the icons of the default Practice task are at least as small as those (#401).
 const MAPPING_ICON_LINES = 5;
-// The help image of the default Practice task is as high that its smiley (284 of its 1023 px) is as large as the smiley on the canvas (94 of 100 px) (#401).
-const PRACTICE_IMAGE_PER_ICON = (0.94 * 1023) / 284;
+
+/**
+ * The window the help image of a Practice task is drawn as: 20% lower than 1280 by 720, so it has less white space (#283).
+ * The solution canvas of the Practice task editor has its ratio.
+ */
+export const PRACTICE_HELP_WINDOW = { width: 1280, height: 576 };
+
+/** Size of the help image of a Practice task, with its border: 40% of the drawing area wide (#305), the same for the default task and an own one (#442). */
+export function practiceHelpSize(cs: CanvasSettings): { width: number; height: number } {
+  const drawn = canvasSettings(PRACTICE_HELP_WINDOW.width, PRACTICE_HELP_WINDOW.height);
+  const width = cs.availableWidth * 0.4;
+  return { width, height: (width * drawn.h) / drawn.availableWidth };
+}
 
 /**
  * `newConceptRow`: the left panel has a row above the icons for the participant's "Create New Concept" box (#25).
@@ -81,14 +96,13 @@ export function factorSettings(cs: CanvasSettings, mappingType: MappingType, nFa
   const defaultPractice = mappingType === "practiceMapping" && !ownPractice;
   const sizeLines = defaultPractice ? Math.max(lines, MAPPING_ICON_LINES) : lines;
   const iconSize = Math.min((0.9 * cs.h) / (2 + sizeLines), cs.leftSideWidth / 3);
-  const practiceImageHeight = iconSize * PRACTICE_IMAGE_PER_ICON;
   const xFixedFactor = {
     right: cs.w - cs.rightSideWidth - 1.5 * iconSize,
     left: cs.leftSideWidth + 1.5 * iconSize,
     center: cs.leftSideWidth + 0.5 * cs.availableWidth,
   };
   // In the default Practice task halfway between the help image and the bottom of the canvas (#401).
-  const yFixedFactor = defaultPractice ? (cs.practiceImageMargin + practiceImageHeight + cs.h) / 2 : mappingType === "practiceMapping" ? (cs.h * 3) / 4 : cs.h / 2;
+  const yFixedFactor = defaultPractice ? (cs.practiceImageMargin + practiceHelpSize(cs).height + cs.h) / 2 : mappingType === "practiceMapping" ? (cs.h * 3) / 4 : cs.h / 2;
   const top = 1.5 * iconSize;
   const bottom = cs.h - 1.5 * iconSize;
   return {
@@ -108,7 +122,6 @@ export function factorSettings(cs: CanvasSettings, mappingType: MappingType, nFa
     } satisfies Record<FixedPosition, XY>,
     highlightMargin: lineHeight * 0.2,
     iconSize,
-    practiceImageHeight,
     minIconDistance: iconSize,
     initialFactorPositions: factorPositions(lineHeight, cs.leftSideWidth, nFactors, perRow, newConceptRow ? 2 : 1),
     newConceptBox: newConceptRow ? { x: 0, y: lineHeight, w: cs.leftSideWidth, h: lineHeight } : null,
@@ -151,9 +164,9 @@ export function rightPanelLayout(cs: CanvasSettings, reminder = false, faq = fal
   const b = cs.buttonSize;
   const gap = b / 4;
   const left = cs.w - cs.rightSideWidth;
-  // The button size follows the window width, a bit closer to the size of the left panel icons (#434); in a short, wide window the rows
-  // would leave the arrows too little room.
-  const iconSize = Math.min(b * 0.85, cs.h / 12);
+  // The size the reviewer chose, about 70 px in a window of 1280 by 720 (#441); in a short, wide window the rows would leave the arrows
+  // too little room.
+  const iconSize = Math.min(b * 1.3125, cs.h / 9);
   // The same space between the two columns as at the panel's edges (#361).
   const space = (cs.rightSideWidth - 2 * iconSize) / 3;
   const slot = (i: number): XY => ({ x: left + space + iconSize / 2 + (i % 2) * (iconSize + space), y: gap + iconSize / 2 + Math.floor(i / 2) * (iconSize + gap / 2) });
@@ -238,7 +251,7 @@ export function arrowSettings(cs: CanvasSettings, mappingType: MappingType, flag
     positions,
     // In a very short window the buttons are drawn smaller, so a label stays clear of the arrow above it (#232).
     buttonScale: Math.min(1, (space - 2) / (above + headSize / 2)),
-    length: 0.7 * cs.rightSideWidth,
+    length: 0.7 * oldRightSideWidth(cs.w),
     headSize,
     buttonMargin: headSize * 0.5,
     // In a short window the buttons are closer than their margins; the clickable areas must not overlap (#205).

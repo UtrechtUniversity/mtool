@@ -1699,16 +1699,17 @@ test("the researcher sets the hover labels of the right panel, and an empty fiel
   await page.getByLabel("Name").fill("Hover labels");
   await page.getByLabel("Welcome message").fill("Welcome");
   await page.getByLabel("End of study message").fill("Bye");
-  const field = (name: string) => page.getByLabel(name, { exact: true });
+  // The inputs only: the text editors of the task instruction are also named "Written task instruction".
+  const field = (name: string) => page.getByLabel(name, { exact: true }).and(page.locator("input"));
   // Every kind of arrow, as the fields follow the arrow settings (#350): the default Practice task has the neutral strengths.
   await page.getByRole("checkbox", { name: "positive and negative" }).check();
   await page.getByRole("checkbox", { name: "double-headed" }).check();
   for (const [name, text] of [
-    ["Replay icon", "Replay audio instructions"],
-    ["Written task instruction icon", "View written instructions"],
-    ["Question icon", "Play audio for an icon"],
-    ["FAQ icon", "FAQ"],
-    ["Sound icon", "Sound on/off"],
+    ["Audio task instruction", "Replay audio instructions"],
+    ["Written task instruction", "View written instructions"],
+    ["Audio explanation for an icon", "Play audio for an icon"],
+    ["FAQ", "FAQ"],
+    ["Sound on/off", "Sound on/off"],
     ["Bin icon", "Delete"],
     ["Neutral arrow, strength 3", "Strong influence"],
     ["Neutral arrow, strength 2", "Medium influence"],
@@ -1724,7 +1725,7 @@ test("the researcher sets the hover labels of the right panel, and an empty fiel
     await expect(field(name!)).toHaveValue("");
     await expect(field(name!)).toHaveAttribute("placeholder", text!);
   }
-  await field("Replay icon").fill("Wiederholen");
+  await field("Audio task instruction").fill("Wiederholen");
   await field("Neutral arrow, strength 3").fill("Starker Einfluss");
   await field("Negative arrow, strength 2").fill("Negativer Pfeil, Stärke 2");
   await field("Bin icon").fill("Weg");
@@ -1737,7 +1738,7 @@ test("the researcher sets the hover labels of the right panel, and an empty fiel
   expect(study!.settings.buttonLabels).toEqual({ replay: "Wiederholen", strongInfluence: "Starker Einfluss", negativeArrow2: "Negativer Pfeil, Stärke 2", bin: "" });
 
   await page.goto(`${ADMIN}/study/edit/${study!.id}`);
-  await expect(field("Replay icon")).toHaveValue("Wiederholen");
+  await expect(field("Audio task instruction")).toHaveValue("Wiederholen");
   await expect(field("Negative arrow, strength 2")).toHaveValue("Negativer Pfeil, Stärke 2");
   await expect(field("Bin icon")).toHaveValue("");
   await expect(field("Bin icon")).toHaveAttribute("placeholder", "Delete");

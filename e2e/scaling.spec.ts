@@ -1,4 +1,4 @@
-import { canvasSettings, type XY } from "@mtool/mapping";
+import { arrowButtonsAbove, arrowSettings, canvasSettings, rightPanelLayout, type XY } from "@mtool/mapping";
 import { expect, test, type Page } from "@playwright/test";
 import { click, connect, createStudy, exportRows, layout, pixelBox, place, spyOnMedia, studySettings, submit, waitForCanvas } from "./canvas";
 import { apiAccount, PARTICIPANT } from "./helpers";
@@ -205,9 +205,13 @@ test("at 1024 by 768 all seven arrow buttons fit in the right panel with room le
   const cs = canvasSettings(size.width, size.height);
   expect(p.arrowWeights).toHaveLength(7);
 
+  // The buttons are centred in their section (#400), so the room left is split above and below them.
+  const panel = rightPanelLayout(cs);
+  const as = arrowSettings(cs, "mapping1", flags);
+  const highest = p.arrow(p.arrowWeights[0]!).y;
   const lowest = p.arrow(p.arrowWeights.at(-1)!).y;
-  const free = { top: lowest + cs.h / 20, bottom: cs.h - cs.buttonSize };
-  expect(free.bottom - free.top).toBeGreaterThanOrEqual(cs.buttonSize);
+  const free = { top: lowest + cs.h / 40, bottom: panel.arrowsBottom };
+  expect(free.bottom - free.top + (highest - arrowButtonsAbove(as.used, as.lineWidth, as.headSize) - panel.arrowsTop)).toBeGreaterThanOrEqual(cs.buttonSize);
   await expect(async () => {
     expect(await darkBox(page, "mapping1", lowest - 20, lowest + 20)).not.toBeNull();
     expect(await darkBox(page, "mapping1", free.top, free.bottom)).toBeNull();

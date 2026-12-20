@@ -41,18 +41,46 @@ export function studyImages(s: ParticipantStudy): string[] {
   return [...new Set(links.filter((l) => l.trim() !== ""))];
 }
 
-async function cacheLink(cache: Cache, link: string): Promise<boolean> {
-  if (await cache.match(link)) return true;
+// The default media keep their name when they are replaced; uploaded media get a new link.
+const canBeReplaced = (link: string) => link.startsWith("/participant/");
+
+const fileVersion = (res: Response) => (res.headers.get("ETag") ?? res.headers.get("Last-Modified"))?.replace(/^W\//, "");
+
+/** Whether the server has another version of a default file than the saved one; false when it can't be asked. */
+async function isReplaced(link: string, saved: Response): Promise<boolean> {
+  if (!canBeReplaced(link)) return false;
   try {
-    const res = await fetch(link, { cache: "no-store" });
+    // The service worker leaves HEAD requests alone, so this is the server's answer.
+    const res = await fetch(link, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(5000) });
+    const current = fileVersion(res);
+    return res.ok && current !== undefined && current !== fileVersion(saved);
+  } catch {
+    return false;
+  }
+}
+
+async function cacheLink(cache: Cache, link: string): Promise<boolean> {
+  const saved = await cache.match(link);
+  if (saved && !(await isReplaced(link, saved))) return true;
+  try {
+    // The query gets past the service worker, which would answer with an old copy saved for this or another study.
+    const res = await fetch(canBeReplaced(link) ? `${link}?t=${Date.now()}` : link, { cache: "no-store" });
     if (res.ok) {
+      // The service worker plays the first copy it finds, so the other studies get the new file too.
+      if (canBeReplaced(link)) {
+        for (const name of await caches.keys()) {
+          if (!name.startsWith(mediaCacheName(""))) continue;
+          const other = await caches.open(name);
+          if (await other.match(link)) await other.put(link, res.clone());
+        }
+      }
       await cache.put(link, res);
       return true;
     }
   } catch {
     // Media on another site that refuses the request is not stored; it then only plays online.
   }
-  return false;
+  return saved !== undefined;
 }
 
 export interface DownloadProgress {
@@ -105,16 +133,36 @@ export function formatDownloadedAt(iso: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-/** The downloaded studies that changed on the server since their download, with their new version. */
-export async function findUpdates(stored: StoredStudy[]): Promise<{ stored: StoredStudy; study: ParticipantStudy }[]> {
+export interface StudyUpdate {
+  stored: StoredStudy;
+  study: ParticipantStudy;
+  /** The study itself is the same, but default media were replaced on the server. */
+  mediaOnly: boolean;
+}
+
+/** The downloaded studies that changed on the server since their download, or whose default media did, with their new version. */
+export async function findUpdates(stored: StoredStudy[]): Promise<StudyUpdate[]> {
   const found = await Promise.all(
     stored.map(async (s) => {
       const study = await fetchStudy(s.study.id).catch(() => null);
+      if (!study) return null;
       // Both come from the same schema, so their keys are in the same order.
-      return study && JSON.stringify(study) !== JSON.stringify(s.study) ? { stored: s, study } : null;
+      if (JSON.stringify(study) !== JSON.stringify(s.study)) return { stored: s, study, mediaOnly: false };
+      return (await hasReplacedMedia(study)) ? { stored: s, study, mediaOnly: true } : null;
     }),
   );
   return found.filter((u) => u !== null);
+}
+
+async function hasReplacedMedia(study: ParticipantStudy): Promise<boolean> {
+  const cache = await caches.open(mediaCacheName(study.id));
+  const replaced = await Promise.all(
+    studyMedia(study).map(async (link) => {
+      const saved = await cache.match(link);
+      return saved !== undefined && (await isReplaced(link, saved));
+    }),
+  );
+  return replaced.includes(true);
 }
 
 const AUTO_UPDATE_KEY = "mtool_offline_auto_update";

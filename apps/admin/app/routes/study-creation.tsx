@@ -456,11 +456,11 @@ const BUTTON_LABEL_GROUPS: { title: string; arrows?: boolean; mirrored?: boolean
   {
     title: "Icons at the top of the right panel",
     fields: [
-      ["replay", "Replay icon"],
-      ["reminder", "Written task instruction icon"],
-      ["question", "Question icon"],
-      ["faq", "FAQ icon"],
-      ["sound", "Sound icon"],
+      ["replay", "Audio task instruction"],
+      ["reminder", "Written task instruction"],
+      ["question", "Audio explanation for an icon"],
+      ["faq", "FAQ"],
+      ["sound", "Sound on/off"],
       ["bin", "Bin icon"],
     ],
   },
@@ -527,7 +527,7 @@ function ButtonLabelsField({
   return (
     <Field
       label="Hover labels"
-      help="The labels participants see when they hover over the icons at the top of the right panel and over the arrow buttons, on the Practice task and the Mapping screens. Only the arrows participants can get are listed: those chosen above and, unless it is skipped, those of the Practice task. The default Practice task always uses the neutral arrows with a strength. A label is kept when its arrow is no longer listed. Leave a field empty for the default text, shown in grey."
+      help="The labels participants see when they hover over the icons at the top of the right panel and over the arrow buttons, on the Practice task and the Mapping screens. Only the arrows used in your study are listed: the ones you selected above, plus the Practice task's arrows (unless you skip the Practice task). The default Practice task always uses neutral arrows with a strength. If you later remove an arrow type, its label is kept. Leave a field empty to use the default text, shown in grey."
     >
       {groups.map((g) => (
         <div key={g.title} className="mb-3">

@@ -1,12 +1,10 @@
 import zoomInIcon from "@material-symbols/svg-400/outlined/zoom_in.svg";
-import { boxToView, canvasSettings, PRACTICE_HELP_WINDOW, practiceHelpSvg, type PracticeHelpOptions, type View } from "@mtool/mapping";
+import { boxToView, canvasSettings, practiceHelpSize, practiceHelpSvg, type PracticeHelpOptions, type View } from "@mtool/mapping";
 import { Button } from "@mtool/ui/components/button";
 import { Icon } from "@mtool/ui/components/icon";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle } from "@mtool/ui/components/dialog";
 import { useEffect, useState } from "react";
 
-// Width to height of the help image (`practiceHelpSvg`): the drawing area of a `PRACTICE_HELP_WINDOW`.
-const ASPECT = canvasSettings(PRACTICE_HELP_WINDOW.width, PRACTICE_HELP_WINDOW.height).availableWidth / PRACTICE_HELP_WINDOW.height;
 // The enlarge button (`.practice-help-enlarge`) with its margin.
 const ENLARGE_SPACE = 36;
 
@@ -28,8 +26,7 @@ export function PracticeHelpImage({ help, buttonClass, left = false, view }: { h
   }, []);
   const cs = canvasSettings(win.w, win.h);
   const svg = practiceHelpSvg({ ...help, window: { width: win.w, height: win.h } });
-  const width = cs.availableWidth * 0.4;
-  const height = width / ASPECT;
+  const { width, height } = practiceHelpSize(cs);
   const x = left ? cs.leftSideWidth + cs.practiceImageMargin : cs.w - cs.rightSideWidth - cs.practiceImageMargin - width;
   const shown = boxToView(cs, view, { x, y: cs.practiceImageMargin, width, height });
   // Like the canvas, hides what a zoom pushes over the panels.
