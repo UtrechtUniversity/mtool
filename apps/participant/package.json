@@ -13,11 +13,11 @@
     "@mtool/mapping": "workspace:^",
     "@mtool/schemas": "workspace:*",
     "@mtool/ui": "workspace:*",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "isbot": "^5",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router": "^8.4.0"
+    "react-router": "^8.5.1"
   },
   "devDependencies": {
     "@react-router/dev": "^8.4.0",
@@ -25,6 +25,6 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",
-    "vite": "^8.3.1"
+    "vite": "^8.3.7"
   }
 }
