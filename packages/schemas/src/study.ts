@@ -446,6 +446,9 @@ export const DEFAULT_PATH_ERROR_MESSAGE = "Please connect the start icon to the 
 // Shown on a wrong practice answer with fail audio after the participant turned the sound off, when the researcher left the warning text empty (#295).
 export const DEFAULT_PRACTICE_FAIL_TEXT = "That is not the right answer yet. Please try again.";
 
+// Filled in for a new study, so the researcher can change or empty it; studies saved without it stay without (#455).
+export const DEFAULT_PRACTICE_HELP_TEXT = "Please recreate the model you see at the top of your screen";
+
 export const DEFAULT_ICON_NAMES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "Y"] as const;
 
 export const defaultMappingIcons = (): MappingIcon[] =>
@@ -527,6 +530,6 @@ export const newStudy = (): StudyDraft => ({
   directionErrorMessage: "",
   pathErrorMessage: "",
   introduction: { video: { link: DEFAULT_MEDIA.introductionVideo }, audio: { link: DEFAULT_MEDIA.introductionAudio }, message: "" },
-  practice: { audio: { link: DEFAULT_MEDIA.practiceAudio }, failAudio: { link: DEFAULT_MEDIA.practiceFailAudio }, failFeedback: "audio", failText: "", activated: true },
+  practice: { audio: { link: DEFAULT_MEDIA.practiceAudio }, failAudio: { link: DEFAULT_MEDIA.practiceFailAudio }, failFeedback: "audio", failText: "", activated: true, helpText: DEFAULT_PRACTICE_HELP_TEXT },
   thankYou: { audio: { link: DEFAULT_MEDIA.thankYouAudio }, message: "" },
 });

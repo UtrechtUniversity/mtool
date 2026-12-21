@@ -1,4 +1,4 @@
-import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, newBarChart, UNSUPPORTED_MEDIA_MESSAGE, type StudySettings } from "@mtool/schemas";
+import { DEFAULT_DIRECTION_ERROR_MESSAGE, DEFAULT_MEDIA, DEFAULT_PATH_ERROR_MESSAGE, DEFAULT_PRACTICE_HELP_TEXT, newBarChart, UNSUPPORTED_MEDIA_MESSAGE, type StudySettings } from "@mtool/schemas";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -1255,6 +1255,40 @@ test("a practice warning text replaces the fail audio and is required", async ({
 
   const [study] = (await (await page.request.get(`${API}/api/studies`)).json()) as { settings: { practice: { failFeedback: string; failText: string } } }[];
   expect(study!.settings.practice).toMatchObject({ failFeedback: "text", failText: "Try again" });
+});
+
+test("a new study has a default written task instruction for the Practice task, which the researcher can empty (#455)", async ({ page }) => {
+  await apiAccount(page.request);
+  await page.goto(`${ADMIN}/study/creation`);
+  await page.getByLabel("Name").fill("Default instruction");
+  const field = page.getByRole("article", { name: "Practice task", exact: true }).getByLabel("Written task instruction");
+  await expect(field).toHaveValue(DEFAULT_PRACTICE_HELP_TEXT);
+  await saveStudy(page, "Create study");
+  await expect(page.getByText("Study created successfully.")).toBeVisible();
+  const saved = async () => ((await (await page.request.get(`${API}/api/studies`)).json()) as { id: string; settings: { practice: { helpText?: string } } }[])[0]!;
+  const { id, settings } = await saved();
+  expect(settings.practice.helpText).toBe(DEFAULT_PRACTICE_HELP_TEXT);
+
+  const toPractice = async () => {
+    await page.goto(`${PARTICIPANT}/studies/${id}?persist=false`);
+    await page.getByRole("button", { name: "Start" }).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    await waitForCanvas(page, "practiceMapping");
+  };
+  const icon = page.getByRole("button", { name: "View written instructions", exact: true });
+  await toPractice();
+  await icon.click();
+  await expect(page.getByTestId("practice-help-text")).toContainText(DEFAULT_PRACTICE_HELP_TEXT);
+
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  await field.fill("");
+  await saveStudy(page, "Update study");
+  await expect(page.getByText("Study updated successfully.")).toBeVisible();
+  expect((await saved()).settings.practice.helpText).toBe("");
+  await page.goto(`${ADMIN}/study/edit/${id}`);
+  await expect(field).toHaveValue("");
+  await toPractice();
+  await expect(icon).toHaveCount(0);
 });
 
 test("the consent text is formatted in the editor and shown so to participants", async ({ page }) => {
