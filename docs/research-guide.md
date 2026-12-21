@@ -61,7 +61,7 @@ General settings, from top to bottom:
 - **Instruction audio**: whether the audio of each screen starts by itself, on in a new study. Otherwise participants turn the sound on themselves.
 - **Wrong direction message** and **Missing path message**: the messages of the direction check (see Mapping screens). Leave empty for the default text.
 - **Hover labels**: the texts participants see when they hover over the buttons of the right panel. Fill them in for a study in another language; empty fields keep the English default shown in grey. Only the arrows used in your study are listed: the ones you selected under Arrows and Arrow strength, plus the Practice task's arrows (unless you skip the Practice task). The default Practice task always uses neutral arrows with a strength. If you later remove an arrow type, its label is kept, and is back when you add the arrow type again.
-- **Skip practice**, and the settings of the Practice task: what happens on a wrong answer (fail audio or a warning text), a written task instruction, and which Practice task to use (see [Practice tasks](#practice-tasks)).
+- **Skip practice**, and the settings of the Practice task: what happens on a wrong answer (fail audio or a warning text), a written task instruction (filled in with a default text in a new study; empty it to have none), and which Practice task to use (see [Practice tasks](#practice-tasks)).
 
 **Videos And Audio**: the welcome audio, the instruction before each screen (a video, a text, or nothing), and the audio of each screen. **Default** uses the M-Tool video or audio of the reference version.
 

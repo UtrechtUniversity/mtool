@@ -911,20 +911,24 @@ export function StudyRunner({ study, offline = false }: { study: ParticipantStud
         </p>
       )}
 
-      {screen === "practiceMapping" && practiceTask && (
+      {screen === "practiceMapping" && (
         <PracticeHelpImage
           buttonClass={participantButton}
-          left={practiceTask.fixedIconPosition === "top-right"}
+          left={practiceTask?.fixedIconPosition === "top-right"}
           view={practiceView}
-          help={{
-            ...practiceTask,
-            arrows: practiceTask.arrows ?? {
-              usePositiveArrows: study.usePositiveArrows,
-              useNegativeArrows: study.useNegativeArrows,
-              useDoubleHeadedArrows: study.useDoubleHeadedArrows,
-              useWeightedArrows: study.useWeightedArrows,
-            },
-          }}
+          help={
+            practiceTask
+              ? {
+                  ...practiceTask,
+                  arrows: practiceTask.arrows ?? {
+                    usePositiveArrows: study.usePositiveArrows,
+                    useNegativeArrows: study.useNegativeArrows,
+                    useDoubleHeadedArrows: study.useDoubleHeadedArrows,
+                    useWeightedArrows: study.useWeightedArrows,
+                  },
+                }
+              : undefined
+          }
         />
       )}
       {practiceHelpText && (

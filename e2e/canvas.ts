@@ -144,6 +144,8 @@ export function studySettings(overrides: Partial<StudySettings> = {}, nIcons = 3
     // Most tests place icons with `place`; dragging has tests of its own (#28).
     placeIcons: "click",
     introduction: { ...s.introduction, message: "Welcome to the study" },
+    // Without the default instruction of a new study, whose icon would move the arrows of the Practice task (#455).
+    practice: { ...s.practice, helpText: "" },
     thankYou: { ...s.thankYou, message: "Thank you for taking part" },
     mapping2: null,
     barChart: null,

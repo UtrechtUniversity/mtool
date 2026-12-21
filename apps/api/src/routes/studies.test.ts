@@ -1,4 +1,4 @@
-import { participantStudy } from "@mtool/schemas";
+import { DEFAULT_PRACTICE_HELP_TEXT, participantStudy } from "@mtool/schemas";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "../db/client.ts";
@@ -486,8 +486,10 @@ describe.runIf(process.env.DATABASE_URL)("studies and participant sessions", () 
       solution: task.solution,
     });
 
-    // Without one, participants get the default task.
-    const plain = participantStudy.parse((await inject({ method: "GET", url: `/api/session-data?study-id=${(await createStudy(cookie, validSettings({ topic: "Plain" }))).id}` })).json());
+    // Without one, participants get the default task; a study saved without a written instruction stays without (#455).
+    const { helpText, ...practice } = validSettings().practice;
+    expect(helpText).toBe(DEFAULT_PRACTICE_HELP_TEXT);
+    const plain = participantStudy.parse((await inject({ method: "GET", url: `/api/session-data?study-id=${(await createStudy(cookie, validSettings({ topic: "Plain", practice }))).id}` })).json());
     expect(plain.practice).toMatchObject({ task: null, helpText: "" });
   });
 

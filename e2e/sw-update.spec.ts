@@ -144,7 +144,9 @@ test("default media replaced after a study was downloaded play with the online l
     await expect(row.getByText("Update available")).toBeVisible();
     expect(await played()).toBe("second recording");
     await row.getByRole("button", { name: "Download update" }).click();
-    await expect(row.getByText("Update available")).toBeHidden({ timeout: 30_000 });
+    // "Update available" is already hidden while the download runs, so wait for the file itself.
+    await expect.poll(played, { timeout: 30_000 }).toBe("third recording");
+    await expect(row.getByText("Update available")).toBeHidden();
 
     await context.setOffline(true);
     await page.reload();

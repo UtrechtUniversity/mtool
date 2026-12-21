@@ -180,6 +180,44 @@ test("the help image of the default Practice task has the size and border of tha
   }).toPass({ timeout: 10_000 });
 });
 
+test("the help image of the default Practice task has the enlarge button of that of an own one, also after zooming (#454)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings({ consentText: "" }));
+  const own = await createStudy(page.request, { ...(await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" }))), topic: "Own task" });
+  const enlarge = page.getByRole("button", { name: "Enlarge the help image" });
+  await toPractice(page, own);
+  const ownButton = (await enlarge.boundingBox())!;
+  await toPractice(page, id);
+  expect(await enlarge.boundingBox()).toEqual(ownButton);
+
+  // Clicks beside the button reach the canvas, so an icon can be placed under the image.
+  const cs = canvasSettings(1280, 720);
+  const { width, height } = practiceHelpSize(cs);
+  const center = [cs.w - cs.rightSideWidth - cs.practiceImageMargin - width / 2, cs.practiceImageMargin + height / 2];
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.tagName, center)).toBe("CANVAS");
+
+  const large = page.getByTestId("practice-help-large");
+  const enlargeAndClose = async () => {
+    await enlarge.click();
+    await expect(large).toBeVisible();
+    const image = large.locator('img[src="/participant/images/solution.png"]');
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    expect((await image.boundingBox())!.width).toBeGreaterThan(width);
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.clock.fastForward(1000);
+    await expect(large).toBeHidden();
+  };
+  await enlargeAndClose();
+
+  // Zoomed in, the button stays in the corner of the part in view.
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(async () => (await enlarge.boundingBox())!.y).toBeLessThan(ownButton.y);
+  const button = (await enlarge.boundingBox())!;
+  expect(button.y).toBeGreaterThanOrEqual(0);
+  expect(button.x + button.width).toBeLessThanOrEqual(cs.w - cs.rightSideWidth);
+  await enlargeAndClose();
+});
+
 test("the help image of an own Practice task is fixed on the canvas: it zooms and moves with it, and the zoom reset brings it back (#303)", async ({ page }) => {
   await apiAccount(page.request);
   const id = await createStudy(page.request, await withTask(page.request, ownTask({ A: "/participant/images/A.png", B: "/participant/images/B.png", Y: "/participant/images/Y.png" })));

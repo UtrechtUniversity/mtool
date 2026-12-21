@@ -22,6 +22,8 @@ function settings(): StudySettings {
     positiveArrows: true,
     placeIcons: "click",
     introduction: { ...s.introduction, message: "Welcome to the study" },
+    // Without the default instruction of a new study, whose icon would move the arrows of the Practice task (#455).
+    practice: { ...s.practice, helpText: "" },
     thankYou: { ...s.thankYou, message: "Thank you for taking part" },
     mapping2: null,
     barChart: { ...newBarChart(), title: "Catch", xTitle: "Year", xStart: 1, xEnd: 3, xStepSize: 1, yTitle: "Fish", yStart: 0, yEnd: 3, yStepSize: 1 },
