@@ -50,8 +50,12 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    # Usually about 30 minutes.
-    timeout-minutes: 60
+    # The tests are split over parallel jobs: a runner has 2 cores, so Playwright runs one worker each.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18
@@ -72,18 +76,18 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm db:migrate
       - run: pnpm build
-      - run: pnpm e2e
+      - run: pnpm e2e --shard=${{ matrix.shard }}/4
       # Exceeded limits of #69 are reported as warnings, not failures.
       - run: node e2e/performance-report.mjs
         if: always()
       # A screen without a Linux baseline yet gets one here, to be checked and committed from the artifact.
-      - run: pnpm exec playwright test --project=visual --update-snapshots=missing
+      - run: pnpm exec playwright test --project=visual --update-snapshots=missing --shard=${{ matrix.shard }}/4
         if: failure()
         continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           # test-results holds the actual screenshots of a screen that differs from its baseline.
           path: |
             playwright-report/

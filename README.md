@@ -35,7 +35,7 @@ Without `SMTP_URL`, emails (verification, password reset) are only logged by the
 | `pnpm lint` / `pnpm typecheck` | ESLint / TypeScript |
 | `pnpm test` | Unit tests (Vitest); API database tests only run when `DATABASE_URL` is set |
 | `pnpm build && pnpm e2e` | E2E tests against the production builds (desktop browsers, tablets and the screenshot comparison); needs a migrated database |
-| `pnpm e2e --project=visual --update-snapshots` | Update the macOS screenshot baselines after an intended change in appearance; the Linux baselines come from the `playwright-report` artifact of a failed CI run |
+| `pnpm e2e --project=visual --update-snapshots` | Update the macOS screenshot baselines after an intended change in appearance; the Linux baselines come from the `playwright-report-<shard>` artifacts of a failed CI run |
 | `pnpm db:generate` | Generate an SQL migration after changing `apps/api/src/db/schema.ts`; CI fails when one is missing |
 
 Images (the build context is the repo root):
