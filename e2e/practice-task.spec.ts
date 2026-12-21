@@ -1,4 +1,4 @@
-import { arrowSettings, boxToView, canvasSettings, factorSettings, fixedIconPlace, rightPanelLayout, ZOOM_STEP, type ArrowFlags, type FixedPosition, type View, type XY } from "@mtool/mapping";
+import { arrowSettings, boxToView, canvasSettings, factorSettings, fixedIconPlace, practiceHelpSize, rightPanelLayout, ZOOM_STEP, type ArrowFlags, type FixedPosition, type View, type XY } from "@mtool/mapping";
 import { DEFAULT_MEDIA, type PracticeTask, type PracticeTaskEntry, type StudySettings } from "@mtool/schemas";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { click, connect, createStudy, drag, expectPlayed, onScreen, pixelBox, place, publicFile, solidPng, spyOnMedia, studySettings, uploadMedia, waitForCanvas } from "./canvas";
@@ -145,6 +145,39 @@ test("the help image of an own Practice task scales with the canvas, clear of th
     await page.clock.fastForward(1000);
     await expect(page.getByTestId("practice-help-large")).toBeHidden();
   }
+});
+
+test("the help image of the default Practice task has the size and border of that of an own one, also after zooming (#442)", async ({ page }) => {
+  await apiAccount(page.request);
+  const id = await createStudy(page.request, studySettings({ consentText: "" }));
+  await toPractice(page, id);
+  for (const size of [
+    { width: 1280, height: 720 },
+    { width: 1536, height: 756 },
+    { width: 1024, height: 768 },
+  ]) {
+    await page.setViewportSize(size);
+    const cs = canvasSettings(size.width, size.height);
+    const { width, height } = practiceHelpSize(cs);
+    const right = cs.w - cs.rightSideWidth - cs.practiceImageMargin;
+    const top = cs.practiceImageMargin;
+    // All that is drawn above the smiley: the border is the outermost part, so the solution is inside it.
+    const above = { left: cs.leftSideWidth + 2, top: 0, right: cs.w - cs.rightSideWidth - 2, bottom: top + height + 5 };
+    await expect(async () => {
+      const box = (await pixelBox(page, "practiceMapping", above, "notWhite"))!;
+      for (const [drawn, expected] of [[box.left, right - width], [box.top, top], [box.right, right], [box.bottom, top + height]] as const) {
+        expect(Math.abs(drawn - expected)).toBeLessThanOrEqual(1.5);
+      }
+    }).toPass({ timeout: 10_000 });
+  }
+
+  // Zoomed out it gets smaller with the canvas.
+  const before = canvasSettings(1024, 768);
+  await page.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await expect(async () => {
+    const box = (await pixelBox(page, "practiceMapping", { left: before.leftSideWidth + 2, top: 0, right: before.w - before.rightSideWidth - 2, bottom: before.h / 2 }, "notWhite"))!;
+    expect(box.width).toBeLessThan(0.95 * practiceHelpSize(before).width);
+  }).toPass({ timeout: 10_000 });
 });
 
 test("the help image of an own Practice task is fixed on the canvas: it zooms and moves with it, and the zoom reset brings it back (#303)", async ({ page }) => {

@@ -25,6 +25,7 @@ import {
   outsideMappingArea,
   underZoomButtons,
   panelRects,
+  practiceHelpSize,
   relativeToMappingArea,
   rightPanelLayout,
   rotateAround,
@@ -387,6 +388,7 @@ export class MappingCanvas {
   private readonly arrowButtons = new Map<number, Group>();
   private buttons = new Map<ButtonName, FabricImage>();
   private practiceImage: FabricImage | null = null;
+  private practiceBorder: Rect | null = null;
   private highlight: Rect | null = null;
   private selection: Selection | null = null;
   private drawing: ArrowDrawing = { state: "notStarted" };
@@ -463,8 +465,10 @@ export class MappingCanvas {
     if (o.mappingType === "practiceMapping" && !o.ownPractice) {
       this.practiceImage = await fabricImage(PRACTICE_SOLUTION_IMAGE);
       this.practiceImage.set({ originX: "center", originY: "center", opacity: 0.5, selectable: false, evented: false });
+      // As the border of the help image of an own Practice task (`.practice-help`) (#442).
+      this.practiceBorder = new Rect({ originX: "center", originY: "center", fill: "", stroke: "#bbbbbb", strokeWidth: 1, opacity: 0.85, selectable: false, evented: false });
       this.placePracticeImage();
-      this.canvas.add(this.practiceImage);
+      this.canvas.add(this.practiceImage, this.practiceBorder);
     }
     this.canvas.requestRenderAll();
     this.emitIconLabels();
@@ -506,16 +510,20 @@ export class MappingCanvas {
 
   /** Fixed on the drawing area like the icons, so it zooms and moves with it (#303). */
   private placePracticeImage() {
-    const { cs, fs, practiceImage: image, view } = this;
-    if (!image) return;
-    const scale = Math.min(fs.practiceImageHeight / image.height, cs.availableWidth / image.width);
-    image.scale(scale * view.zoom);
+    const { cs, practiceImage: image, practiceBorder: border, view } = this;
+    if (!image || !border) return;
+    const { width, height } = practiceHelpSize(cs);
+    image.scale(Math.min((width - 2) / image.width, (height - 2) / image.height) * view.zoom);
     const at = toView(cs, view, {
-      x: cs.w - cs.rightSideWidth - cs.practiceImageMargin - (image.width * scale) / 2,
-      y: cs.practiceImageMargin + (image.height * scale) / 2,
+      x: cs.w - cs.rightSideWidth - cs.practiceImageMargin - width / 2,
+      y: cs.practiceImageMargin + height / 2,
     });
-    image.set({ left: at.x, top: at.y, clipPath: this.reachesPanels ? this.clip : undefined });
-    image.setCoords();
+    // The border is 1 px at every zoom and inside the size, as in CSS.
+    border.set({ width: width * view.zoom - 1, height: height * view.zoom - 1 });
+    for (const object of [image, border]) {
+      object.set({ left: at.x, top: at.y, clipPath: this.reachesPanels ? this.clip : undefined });
+      object.setCoords();
+    }
   }
 
   /**

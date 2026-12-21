@@ -27,6 +27,7 @@ import {
   NO_ZOOM,
   offeredArrowLabels,
   outsideMappingArea,
+  practiceHelpSize,
   relativeToMappingArea,
   rightPanelLayout,
   rotateAround,
@@ -264,21 +265,25 @@ describe("layout", () => {
   it("places the fixed icon of the default Practice task halfway between its help image and the bottom of the canvas (#401)", () => {
     const cs = canvasSettings(1280, 720);
     const fs = factorSettings(cs, "practiceMapping", 5);
-    const imageBottom = cs.practiceImageMargin + fs.practiceImageHeight;
+    const imageBottom = cs.practiceImageMargin + practiceHelpSize(cs).height;
     const { y } = fixedIconPlace(fs);
     expect(y - imageBottom).toBeCloseTo(cs.h - y, 6);
   });
 
-  it("gives the default Practice task the icon size of a Mapping screen with the default icons, and a help image with a smiley that large (#401)", () => {
+  it("gives the default Practice task the icon size of a Mapping screen with the default icons (#401)", () => {
     for (const [w, h] of [[1280, 720], [1536, 756], [1920, 945], [1024, 768], [1024, 1366]]) {
       const cs = canvasSettings(w!, h!);
       const practice = factorSettings(cs, "practiceMapping", 5);
       expect(practice.iconSize).toBe(factorSettings(cs, "mapping1", 15).iconSize);
-      // The smiley of the help image is 284 of its 1023 px high, the one on the canvas 94 of 100 px.
-      expect((practice.practiceImageHeight * 284) / 1023).toBeCloseTo(practice.iconSize * 0.94, 6);
       expect(factorSettings(cs, "practiceMapping", 18).iconSize).toBe(factorSettings(cs, "mapping1", 18).iconSize);
       expect(factorSettings(cs, "practiceMapping", 5, false, true).iconSize).toBe(factorSettings(cs, "mapping1", 5).iconSize);
     }
+  });
+
+  it("makes the help image of a Practice task 40% of the drawing area wide, in the ratio it is drawn in (#442)", () => {
+    const { width, height } = practiceHelpSize(canvasSettings(1536, 756));
+    expect(width).toBeCloseTo(393.4, 0);
+    expect(height).toBeCloseTo(276, 0);
   });
 
   it("gives a position relative to the drawing area, whatever the window size", () => {
@@ -387,6 +392,24 @@ describe("layout", () => {
         }
       }
     }
+  });
+
+  it("makes the function icons about 70 px at 1280 by 720, in a right panel 10% wider than before (#441)", () => {
+    const cs = canvasSettings(1280, 720);
+    expect(cs.rightSideWidth).toBeCloseTo(176);
+    expect(rightPanelLayout(cs).iconSize).toBeCloseTo(70);
+    expect(barChartPanelLayout(cs).iconSize).toBeCloseTo(70);
+    // As in the reviewer's image of 1912 by 940.
+    expect(rightPanelLayout(canvasSettings(1912, 940)).iconSize).toBeCloseTo(104.4, 1);
+    for (const [w, h] of [[1024, 768], [1280, 720], [1920, 1080], [700, 600]]) {
+      const cs = canvasSettings(w!, h!);
+      const { iconSize } = rightPanelLayout(cs, true, true);
+      // Not larger than the icons in the left panel, also when it is full.
+      expect(iconSize).toBeLessThanOrEqual(factorSettings(cs, "mapping1", 16).iconSize);
+    }
+    // In a short, wide window they stay small enough to leave the arrows room.
+    const short = canvasSettings(1920, 600);
+    expect(rightPanelLayout(short).iconSize).toBe(short.h / 9);
   });
 
   it("puts replay and sound of the bar chart in the first two places of the right panel of a Mapping screen (#368)", () => {

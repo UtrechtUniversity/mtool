@@ -13,8 +13,10 @@ import {
   LARGE_CANVAS,
   leftPanelDivider,
   mappingButtonPlaces,
+  oldRightSideWidth,
   outsideMappingArea,
   panelRects,
+  PRACTICE_HELP_WINDOW,
   rightPanelLayout,
   type ArrowFlags,
   type ButtonName,
@@ -116,7 +118,9 @@ export function mappingSvg(o: MappingSvgOptions): string {
 
   const placed = (icon: LayoutIcon) => icon.placed ?? (icon.fixed || icon.x > cs.leftSideWidth);
   // An icon placed outside the drawing area on the larger canvas (#304) shows with all of the canvas in view, as at the lowest zoom.
-  const zoomedOut = icons.some((icon) => placed(icon) && outsideMappingArea(cs, Math.min(icon.w, icon.h), icon));
+  // An icon at the right edge of a result from before the wider right panel (#441) is not outside it.
+  const area = { ...cs, rightSideWidth: oldRightSideWidth(width) };
+  const zoomedOut = icons.some((icon) => placed(icon) && outsideMappingArea(area, Math.min(icon.w, icon.h), icon));
   const onCanvas = zoomedOut ? [] : parts;
   for (const icon of icons) {
     const to = placed(icon) ? onCanvas : parts;
@@ -174,12 +178,6 @@ export interface PracticeHelpOptions {
   /** The window the participant draws in: the arrows get the size they have there next to the icons (#367). */
   window?: { width: number; height: number };
 }
-
-/**
- * The window the help image of a Practice task is drawn as: 20% lower than 1280 by 720, so it has less white space (#283).
- * The solution canvas of the Practice task editor has its ratio.
- */
-export const PRACTICE_HELP_WINDOW = { width: 1280, height: 576 };
 
 /**
  * The help image of a Practice task the researcher composed (#26): the icons of the solution where the
