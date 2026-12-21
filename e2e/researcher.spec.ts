@@ -54,9 +54,11 @@ test("register, verify and log in", async ({ page }) => {
   const link = await mailedLink(page.request, email);
   await page.goto(link);
   await expect(page.getByText("Your account is now verified.")).toBeVisible();
-  // Opening the link again still confirms (#115).
-  await page.goto(link);
-  await expect(page.getByText("Your account is now verified.")).toBeVisible();
+  // Opening the link again still confirms (#115). In a new tab, as a page.goto can collide with the first one's redirect.
+  const again = await page.context().newPage();
+  await again.goto(link);
+  await expect(again.getByText("Your account is now verified.")).toBeVisible();
+  await again.close();
   await page.getByRole("navigation").getByRole("link", { name: "Log in" }).click();
   await page.getByPlaceholder("Your Email").fill(email);
   await page.getByPlaceholder("Your Password").fill("secret-password");
