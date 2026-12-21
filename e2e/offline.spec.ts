@@ -151,6 +151,30 @@ test("a study changed after its download is updated automatically, or by hand wh
     await expect(page.getByText(text)).toBeVisible();
     await page.goto(`${PARTICIPANT}/offline`);
   };
+  // "Update available" is already hidden while the download runs, so wait for the saved study itself.
+  const saved = (text: string) =>
+    expect
+      .poll(
+        () =>
+          page.evaluate(
+            (studyId) =>
+              new Promise<string>((resolve, reject) => {
+                const open = indexedDB.open("mtool-offline");
+                open.onerror = () => reject(open.error!);
+                open.onsuccess = () => {
+                  const get = open.result.transaction("studies").objectStore("studies").get(studyId);
+                  get.onerror = () => reject(get.error!);
+                  get.onsuccess = () => {
+                    open.result.close();
+                    resolve(JSON.stringify(get.result));
+                  };
+                };
+              }),
+            id,
+          ),
+        { timeout: 30_000 },
+      )
+      .toContain(text);
 
   await logIn(page, email, password);
   await row.getByRole("button", { name: "Download", exact: true }).click();
@@ -160,7 +184,8 @@ test("a study changed after its download is updated automatically, or by hand wh
   // Automatic, the default: opening the overview online downloads the change.
   expect((await request.put(`${API}/api/studies/${id}`, { data: { settings: settings("Second version") } })).ok()).toBe(true);
   await page.reload();
-  await expect(row.getByText("Update available")).toBeHidden({ timeout: 30_000 });
+  await saved("Second version");
+  await expect(row.getByText("Update available")).toBeHidden();
   await welcome("Second version");
 
   // By hand: the overview only offers the update.
@@ -171,7 +196,8 @@ test("a study changed after its download is updated automatically, or by hand wh
   await welcome("Second version");
   await expect(page.getByLabel("Keep studies up to date automatically")).not.toBeChecked();
   await row.getByRole("button", { name: "Download update" }).click();
-  await expect(row.getByText("Update available")).toBeHidden({ timeout: 30_000 });
+  await saved("Third version");
+  await expect(row.getByText("Update available")).toBeHidden();
   await welcome("Third version");
 });
 
