@@ -46,6 +46,16 @@ patches:
       - op: replace
         path: /spec/instances
         value: 2
+  # Google Analytics of the researcher site and the participant app (docs/operations.md).
+  - target:
+      kind: Deployment
+      name: mtool-(admin|participant)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value:
+          - name: GA_MEASUREMENT_ID
+            value: G-K52TKDF6LH
   # A new :prd in the image streams rolls the Deployments out.
   - target:
       kind: Deployment
