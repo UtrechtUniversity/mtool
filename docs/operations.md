@@ -223,7 +223,7 @@ DELETE FROM accounts WHERE email = '<email>';
 
 Its uploaded files remain in `MEDIA_DIR/<account id>/`; delete that directory as well.
 
-Login sessions last 2 hours. Verification and password reset links are valid for 24 hours.
+Login sessions last 2 hours. Verification links are valid for 24 hours, password reset links for 2 hours.
 
 ## Troubleshooting
 
