@@ -422,7 +422,7 @@ export type Study = z.infer<typeof study>;
 
 // Default media of the reference version (`study_model.cljs`), served by the participant app.
 export const DEFAULT_MEDIA = {
-  mappingAudio: "/participant/audio/mapping.m4a",
+  mappingAudio: "/participant/audio/mapping.mp3",
   mappingVideo: "/participant/video/Instructions.mp4",
   fixedIconImage: "/participant/images/Y.png",
   startIconImage: "/participant/images/X.png",
@@ -435,8 +435,8 @@ export const DEFAULT_MEDIA = {
   barChartImage: "/participant/images/barchart_icon.png",
   introductionVideo: "/participant/video/MM Practice task video.mp4",
   introductionAudio: "/participant/audio/Welcome audio.m4a",
-  practiceAudio: "/participant/audio/practice.m4a",
-  practiceFailAudio: "/participant/audio/practice_fail.m4a",
+  practiceAudio: "/participant/audio/practice.mp3",
+  practiceFailAudio: "/participant/audio/practice_fail.mp3",
   thankYouAudio: "/participant/audio/thank_you.m4a",
 } as const;
 
