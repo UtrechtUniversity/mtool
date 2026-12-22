@@ -187,7 +187,7 @@ test("uses the researcher's own media and plays icon audio with the question mar
   await apiAccount(page.request);
   const image = await uploadMedia(page.request, "fish stock", "image", publicFile("/participant/images/food.png"));
   const iconAudio = await uploadMedia(page.request, "fish audio", "audio", publicFile("/participant/audio/food.m4a"));
-  const instructions = await uploadMedia(page.request, "instructions", "audio", publicFile("/participant/audio/practice.m4a"));
+  const instructions = await uploadMedia(page.request, "instructions", "audio", publicFile("/participant/audio/practice.mp3"));
   const s = studySettings({ instructionAudio: true, practice: { ...studySettings().practice, activated: false } }, 2);
   s.mapping1!.icons.unshift({ name: "fish stock", image: { link: image.link }, audio: { link: iconAudio.link }, use: true });
   s.mapping1!.audio = { link: instructions.link };
@@ -1733,7 +1733,7 @@ test("the bar chart plays its own video and audio, and an X label removes a sing
   await spyOnMedia(page);
   await apiAccount(page.request);
   const video = await uploadMedia(page.request, "catch video", "video", publicFile(DEFAULT_MEDIA.barChartVideo));
-  const audio = await uploadMedia(page.request, "catch audio", "audio", publicFile("/participant/audio/practice.m4a"));
+  const audio = await uploadMedia(page.request, "catch audio", "audio", publicFile("/participant/audio/practice.mp3"));
   const id = await createStudy(
     page.request,
     studySettings({
